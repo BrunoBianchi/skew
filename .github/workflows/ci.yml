@@ -75,6 +75,39 @@ jobs:
         env:
           RELEASELAB_E2E: '1'
 
+  # O agente de IA sem modelo: respostas prontas, uma imitação da API e o motor de verdade.
+  agente:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - run: go build -o bin/ ./cmd/releaselab
+      - run: npm ci && npx playwright install --with-deps chromium
+        working-directory: examples
+      - name: Instalar com as versões que o workflow de diagnóstico usa
+        run: |
+          python -m pip install -q --upgrade pip
+          python -m pip install -q --require-hashes -r requirements.txt
+          python -m pip install -q --no-deps -e . && python -m pip install -q --group dev
+        working-directory: agent
+      - run: ruff check . && ruff format --check . && mypy
+        working-directory: agent
+      - run: python -m pytest -q
+        working-directory: agent
+        env:
+          RELEASELAB_BIN: ${{ github.workspace }}/bin/releaselab
+
   # Os pacotes que uma release publica, instalados em projetos novos.
   pacotes:
     runs-on: ubuntu-latest
@@ -148,6 +181,12 @@ jobs:
           OUTCOME: ${{ steps.releaselab.outcome }}
           VERDICT: ${{ steps.releaselab.outputs.verdict }}
         run: test "$OUTCOME/$VERDICT" = failure/TRANSITION_REGRESSION
+      # O job de diagnóstico do workflow reutilizável lê o relatório deste jeito.
+      - uses: actions/download-artifact@v7
+        with:
+          name: exemplo-docker
+          path: ${{ runner.temp }}/baixado
+      - run: test -f "$RUNNER_TEMP/baixado/report.json"
 
   # O caminho que outros repositórios usam, com a versão A baixada do GitHub.
   workflow-reutilizavel:

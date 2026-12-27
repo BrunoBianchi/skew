@@ -155,6 +155,30 @@ func TestGeneratedFiles(t *testing.T) {
 		t.Errorf("%+v", job)
 	}
 
+	// O workflow instalado só pode pedir o que o workflow reutilizável declara; o GitHub recusa o resto.
+	raw, err := os.ReadFile("../../.github/workflows/transition.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var called struct {
+		On struct {
+			Call struct{ Inputs, Secrets map[string]any } `yaml:"workflow_call"`
+		}
+	}
+	if err := yaml.Unmarshal(raw, &called); err != nil {
+		t.Fatal(err)
+	}
+	for name := range job.With {
+		if called.On.Call.Inputs[name] == nil {
+			t.Errorf("transition.yml não tem a entrada %s", name)
+		}
+	}
+	for name := range job.Secrets {
+		if called.On.Call.Secrets[name] == nil {
+			t.Errorf("transition.yml não declara o segredo %s", name)
+		}
+	}
+
 	_, body, err := p.PullRequest(Options{ToolRef: "main"}, files[:2], files[2:])
 	if err != nil {
 		t.Fatal(err)

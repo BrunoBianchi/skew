@@ -46,9 +46,20 @@ on:
         description: Endereço do servidor do ReleaseLab. Vazio não envia nada.
         type: string
         default: ''
+      diagnose:
+        description: Quando o teste não passa, um agente de IA explica a causa e propõe a correção. Não muda o resultado.
+        type: boolean
+        default: false
+      diagnose-model:
+        description: Modelo da Anthropic usado no diagnóstico. Vazio usa o padrão do agente.
+        type: string
+        default: ''
     secrets:
       server-token:
         description: Token de escrita do servidor.
+        required: false
+      anthropic-api-key:
+        description: Chave da API da Anthropic, só para o diagnóstico.
         required: false
     outputs:
       verdict:
@@ -104,3 +115,68 @@ jobs:
           artifact-name: ${{ inputs.artifact-name }}
           server-url: ${{ inputs.server-url }}
           server-token: ${{ secrets.server-token }}
+
+  # Fica em outro job porque aquele executa código do projeto, e este usa uma chave. Aqui nada do projeto roda: o agente
+  # só lê o relatório e o código das duas versões.
+  diagnostico:
+    needs: transicao
+    if: >-
+      ${{ !cancelled() && inputs.diagnose && needs.transicao.outputs.verdict != '' &&
+      needs.transicao.outputs.verdict != 'PASS' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    continue-on-error: true
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - id: chave
+        env:
+          KEY: ${{ secrets.anthropic-api-key }}
+        run: |
+          if [ -n "$KEY" ]; then
+            echo "existe=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "::notice::Sem o segredo anthropic-api-key, a falha fica sem diagnóstico. PRs de forks nunca o recebem."
+          fi
+      - if: steps.chave.outputs.existe
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0 # o código de A e de B
+          persist-credentials: false
+      - if: steps.chave.outputs.existe
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .releaselab/action
+          persist-credentials: false
+      - if: steps.chave.outputs.existe
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - if: steps.chave.outputs.existe
+        uses: actions/download-artifact@v7
+        with:
+          name: ${{ inputs.artifact-name }}
+          path: ${{ runner.temp }}/relatorio
+      - if: steps.chave.outputs.existe
+        run: python -m pip install -q --require-hashes -r .releaselab/action/agent/requirements.txt
+      - name: Explicar a falha
+        if: steps.chave.outputs.existe
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.anthropic-api-key }}
+          CONFIG: ${{ inputs.config }}
+          PYTHONPATH: .releaselab/action/agent/src
+          RELEASELAB_AGENT_MODEL: ${{ inputs.diagnose-model }}
+          REPORT: ${{ runner.temp }}/relatorio
+          OUT: ${{ runner.temp }}/diagnostico
+        run: python -m releaselab_agent diagnose -c "$CONFIG" --report "$REPORT" --out "$OUT" >>"$GITHUB_STEP_SUMMARY"
+      - name: Comentar no pull request
+        if: steps.chave.outputs.existe && github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          NAME: ${{ inputs.artifact-name }}-diagnostico
+          REPORT: ${{ runner.temp }}/diagnostico
+        run: .releaselab/action/scripts/comment.sh

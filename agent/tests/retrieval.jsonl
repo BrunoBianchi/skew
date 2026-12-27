@@ -1,0 +1,34 @@
+{"want": "request", "query": "POST /api/checkout HTTP 422 {\"detail\":[{\"type\":\"missing\",\"loc\":[\"body\",\"shipping_method\"],\"msg\":\"Field required\"}]}"}
+{"want": "request", "query": "PATCH /v1/profile HTTP 400 {\"message\":\"property nickname should not exist\"} o teste esperava Perfil salvo"}
+{"want": "request", "query": "PUT /pedidos/ HTTP 400 {\"erro\":\"preco deve ser um número inteiro de centavos\"} enviado {\"preco\":\"10,50\"}"}
+{"want": "response", "query": "GET /api/customers HTTP 200 exceção na página TypeError: Cannot read properties of undefined (reading 'toLowerCase')"}
+{"want": "response", "query": "exceção na página: TypeError: orders.map is not a function depois de GET /api/orders HTTP 200 {\"items\":[],\"next\":null}"}
+{"want": "response", "query": "Expected: \"Total: R$ 30,00\" Received: \"Total: NaN\" GET /cart HTTP 200"}
+{"want": "route", "query": "DELETE /api/users/ HTTP 405 Method Not Allowed"}
+{"want": "route", "query": "SyntaxError: Unexpected token '<', \"<!doctype \"... is not valid JSON em GET /api/settings HTTP 200"}
+{"want": "route", "query": "GET /relatorios/mensal HTTP 404 document Página não encontrada, o link do menu antigo não abre mais"}
+{"want": "asset", "query": "GET /assets/Settings-DkX9aa1b.js HTTP 404 script exceção na página TypeError: Failed to fetch dynamically imported module"}
+{"want": "asset", "query": "ChunkLoadError: Loading chunk 482 failed. (missing: https://app/static/js/482.9f2c1a.chunk.js)"}
+{"want": "asset", "query": "Refused to apply style from '/static/css/main.8d1f.css' because its MIME type ('text/html') is not a supported stylesheet MIME type"}
+{"want": "session", "query": "GET /api/me HTTP 401 {\"error\":\"invalid signature\"} jwt a tela voltou para o login"}
+{"want": "session", "query": "POST /carrinho HTTP 302 para /login, sessão expirada logo após o deploy"}
+{"want": "session", "query": "HTTP 401 Unauthorized session not found in store, cookie connect.sid"}
+{"want": "csrf", "query": "POST /contato HTTP 403 Forbidden CSRF verification failed. Request aborted."}
+{"want": "csrf", "query": "POST /register HTTP 419 Page Expired"}
+{"want": "csrf", "query": "ActionController::InvalidAuthenticityToken HTTP 422 no envio do formulário"}
+{"want": "client-state", "query": "depois de recarregar a página: SyntaxError: \"[object Object]\" is not valid JSON at JSON.parse localStorage.getItem('draft')"}
+{"want": "client-state", "query": "VersionError: The requested version (1) is less than the existing version (2). indexedDB.open"}
+{"want": "client-state", "query": "o carrinho salvo no navegador some ou quebra a tela quando a pessoa atualiza a aba depois da troca"}
+{"want": "service-worker", "query": "a página antiga continua sendo servida pelo cache do sw.js mesmo depois de recarregar"}
+{"want": "navigation", "query": "Error: Failed to find Server Action \"7f3a\". This request might be from an older or newer deployment."}
+{"want": "navigation", "query": "GET /_next/data/Kx81zQ/pedidos.json HTTP 404 ao clicar em um link interno"}
+{"want": "realtime", "query": "WebSocket connection to 'ws://localhost/live' failed: o painel parou de atualizar depois do deploy"}
+{"want": "realtime", "query": "EventSource fechado, o contador de mensagens não muda mais, SSE"}
+{"want": "data", "query": "GET /orders/ HTTP 500 column orders.currency does not exist"}
+{"want": "data", "query": "HTTP 500 KeyError: 'tenant_id' ao processar mensagem da fila criada pela versão anterior"}
+{"want": "data", "query": "null value in column \"status\" violates not-null constraint em registro criado antes da migração"}
+{"want": "duplicate", "query": "assert total == 1, recebeu 2: o pedido foi gravado duas vezes, POST /api/orders repetido depois de ERR_CONNECTION_RESET"}
+{"want": "duplicate", "query": "Expected: 1 Received: 2 readOnlyProbe totalDePagamentos"}
+{"want": "not-skew", "query": "A execução A-B não testou o que deveria. a versão B não ficou pronta: health check em / falhou por 60s (sem resposta)"}
+{"want": "not-skew", "query": "As repetições de A-B divergiram."}
+{"want": "not-skew", "query": "o teste terminou sem chamar release.switchTo('B')"}
