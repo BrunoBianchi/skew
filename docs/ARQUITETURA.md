@@ -4,13 +4,15 @@ O ReleaseLab responde a uma pergunta: **quem estava com a aplicação aberta sob
 Ele abre a versão A em um navegador real, executa uma jornada, troca o servidor para a versão B no meio
 dela, sem recarregar a aba, e verifica se a jornada termina como esperado.
 
-São três partes, e só a primeira é obrigatória:
+Só a primeira parte é obrigatória. As outras ampliam o que ela faz e nenhuma decide no lugar dela:
 
 | Parte | Feita em | Papel |
 |---|---|---|
 | Motor, comando `releaselab` | Go | sobe as versões, troca uma pela outra no meio da jornada e dá o veredito |
 | Pacotes `releaselab` | Python e Node.js | o comando, a fixture `release` dos testes e o cliente do servidor |
-| Servidor, `releaselab-api` | Go e PostgreSQL | reúne os resultados de vários projetos e executa o motor a pedido |
+| Automação no GitHub | GitHub Actions | roda o motor em cada pull request e em cada release, antes de publicar |
+| Servidor, `releaselab-api` | Go e PostgreSQL | reúne os resultados, responde ao gate e publica o check no pull request |
+| Agente, `releaselab-agent` | Python, LangGraph e LangChain | lê uma falha, explica a causa e propõe a correção |
 
 Os pacotes são finos porque os testes de navegador que as equipes já têm são escritos com Playwright, em
 Python ou em TypeScript, e reaproveitá-los é requisito. Nenhuma regra é reescrita neles: quem sobe, troca e
@@ -59,6 +61,23 @@ do resultado.
 
 O resultado chega de dois jeitos: o CI envia o que já executou, ou alguém pede uma execução e o servidor
 roda o motor na própria máquina. Nos dois, o que fica guardado é o mesmo `report.json`.
+
+### O caminho de uma release
+
+```text
+pull request ──┐
+merge queue ───┤     ┌───────────────┐ passou  ┌──────────┐ deploy com sucesso ┌──────────────────┐
+tag ou release ┼───> │ releaselab    │ ──────> │ publicar │ ─────────────────> │ A da próxima vez │
+sob demanda ───┘     │ A-A, B-B, A-B │         │ implantar│                    │ (git: deployed)  │
+                     └───────┬───────┘         └──────────┘                    └──────────────────┘
+                             │ reprovou ou foi inconclusivo
+                             v
+              o job falha, o deploy não começa, e o relatório
+              vai para o pull request; o agente explica, se ligado
+```
+
+`releaselab github install` põe isso no repositório de quem usa, por um pull request. O job de publicação é da
+equipe: ela o faz depender do teste com `needs`, e o ReleaseLab nunca recebe credencial de deploy.
 
 ## Decisões
 
@@ -126,6 +145,49 @@ código de saída continua sendo o da jornada.
 O relatório e as respostas da API são definidos em Go. Os tipos de TypeScript e de Python são gerados a
 partir deles, e um teste falha se ficarem para trás.
 
+### 11. A automação entra por pull request
+
+`releaselab github install` escreve em uma branch nova, em um worktree separado, e abre um pull request. Não
+toca na branch principal, na pasta de trabalho nem em arquivo existente, e `--dry-run` mostra tudo antes. Usa a
+credencial de quem roda o comando, uma vez: não sobra uma App com permissão para escrever código.
+
+### 12. O gate vem antes de publicar
+
+O evento `release: published` chega depois da publicação, então não a impede. Por isso o workflow também roda
+no pull request, na merge queue e na tag, e o job que publica depende dele. A execução do evento de release
+serve de auditoria: compara a release nova com a anterior.
+
+A versão A é a que está no ar, não o último commit da `main`. `git: deployed` lê do GitHub o último deploy com
+sucesso no ambiente de produção; é o registro que um job com `environment: production` já cria sozinho, só
+depois que o deploy termina.
+
+### 13. A GitHub App só escreve checks
+
+Permissões: `checks: write`, `pull_requests: read` e `metadata: read`. Ela não lê código, não reexecuta
+workflows e não faz deploy. O webhook só confere a assinatura, descarta entrega repetida e grava o que o check
+deve mostrar; um processo separado leva isso ao GitHub, com novas tentativas. Se um webhook se perder ou o
+GitHub cair, o resultado que chega do CI cria o check que faltava.
+
+O check fica no commit exato que foi testado. Commit novo é check novo, pendente: aprovação não passa de um para
+o outro. O vínculo entre repositório e projeto é feito por quem opera o servidor, na linha de comando, para que
+uma organização não possa publicar no repositório de outra.
+
+### 14. O motor julga, o agente aconselha
+
+O veredito sai de regras fixas. O agente lê o relatório pronto e devolve uma explicação e uma proposta de
+correção; nada do que ele escreve muda o veredito, o código de saída ou o check. Uma correção só é chamada de
+verificada quando o motor roda de novo com ela aplicada em uma cópia e o cenário passa.
+
+É opcional, usa a chave de API de quem o liga e só enxerga arquivos versionados e evidência mascarada. O que vem
+do projeto (código, mensagens de erro, respostas da aplicação) é tratado como dado, porque um pull request pode
+trazer instruções escondidas.
+
+### 15. Uma base de conhecimento, dois leitores
+
+Os padrões de version skew e as instruções dos subagentes ficam em arquivos Markdown, em `agent/skills` e
+`agent/agents`. O Claude Code os usa como plugin; o grafo em LangGraph usa os mesmos arquivos como instruções e
+como corpus da busca (RAG). Corrigir um padrão corrige os dois.
+
 ## Origem das versões
 
 | Campo | Uso |
@@ -140,9 +202,10 @@ Palavras-chave aceitas em `git`:
 
 | Valor | Resolve para |
 |---|---|
-| `latest-release` | tag da última release publicada no GitHub |
+| `deployed` | commit do último deploy com sucesso no ambiente `production`; outro ambiente com `deployed:nome` |
+| `latest-release` | tag da última release publicada; quando uma release está em teste, a anterior a ela |
 | `base` | em pull request, o commit base; em push, o commit anterior; fora do CI, a branch padrão |
-| `auto` | `latest-release`; se não houver release, `base` |
+| `auto` | o primeiro que existir entre `deployed`, `latest-release` e `base` |
 
 O valor resolvido vira sempre um SHA, que vai para o relatório e para o comando de reprodução.
 
@@ -166,10 +229,12 @@ Um teste verde que nunca trocou de versão não conta como aprovação.
 
 | Código de saída | Significado |
 |---|---|
-| 0 | todos os cenários passaram, ou o veredito está em `policy.allow` |
+| 0 | os cenários exigidos passaram, ou o veredito está em `policy.allow` |
 | 1 | `FAIL`, `TRANSITION_REGRESSION` ou `FLAKY` |
-| 2 | erro de configuração, download ou build |
-| 3 | `INCONCLUSIVE` |
+| 2 | `INCONCLUSIVE`, ou erro de uso, configuração, download ou build: não dá para aprovar |
+| 3 | erro interno do ReleaseLab |
+
+Um cenário com `critical: false` aparece no relatório, mas não reprova.
 
 ## Evidências
 
@@ -197,21 +262,30 @@ No servidor:
 - Releases vencem sozinhas depois do prazo de retenção e podem ser excluídas antes, com os arquivos.
 - O endereço do banco não chega às aplicações e aos testes que o servidor executa.
 - A API escuta em `127.0.0.1` por padrão. Para expor, ponha um proxy com HTTPS na frente.
+- O webhook do GitHub só é aceito com assinatura HMAC válida, e cada entrega é processada uma vez.
+- O token usado para publicar um check vale uma hora, só para aquele repositório e só para checks.
+- Check e comentário trazem método, caminho e status; corpos de requisição ficam só no relatório.
+
+No agente:
+
+- As ferramentas só leem, e só arquivos que o git versiona: um `.env` ignorado não existe para ele.
+- A correção proposta vira um arquivo `.patch`; aplicá-la no projeto é decisão de uma pessoa.
+- No CI, roda em um job separado do que executa o código do pull request, porque é o único com a chave de API.
 
 ## GitHub Actions
 
 | Arquivo | Papel |
 |---|---|
 | `action.yml` | action composta: instala, executa, resume, publica evidências, comenta no PR |
-| `.github/workflows/transition.yml` | workflow reutilizável que outros repositórios chamam |
+| `.github/workflows/transition.yml` | workflow reutilizável que outros repositórios chamam; o agente é um segundo job |
 | `.github/workflows/ci.yml` | testes deste repositório, inclusive os exemplos de ponta a ponta |
 | `.github/workflows/release.yml` | binários e checksums a cada tag `v*` |
 
 ## Código
 
 ```text
-cmd/releaselab/        comando: run, validate, init, sdk, upload, version
-cmd/releaselab-api/    servidor: serve, token
+cmd/releaselab/        comando: run, github, hooks, mcp, gate, sync e os demais
+cmd/releaselab-api/    servidor: serve, token, github
 internal/config/       YAML, padrões e validação
 internal/gitsource/    resolução de refs e worktrees
 internal/launcher/     drivers docker, comando, estático e url
@@ -222,10 +296,15 @@ internal/playwright/   execução do teste em Node ou Python e leitura do result
 internal/runner/       orquestra a matriz
 internal/verdict/      regras de classificação
 internal/report/       JSON, HTML, JUnit e Markdown
-internal/upload/       envio opcional do resultado ao servidor
-internal/server/       API, PostgreSQL, evidências e fila de execuções
+internal/scaffold/     detecta o projeto e gera configuração, teste e workflow
+internal/installer/    branch e pull request com a automação
+internal/githubapi/    chamadas ao GitHub: releases, deploys, pull requests e checks
+internal/mcpserver/    ferramentas para agentes de programação
+internal/upload/       envio opcional do resultado ao servidor, com fila local
+internal/server/       API, PostgreSQL, evidências, fila de execuções, webhook e checks
 sdk/node/              pacote npm: comando, fixture e cliente
 sdk/python/            pacote pip: comando, fixture e cliente
+agent/                 plugin do Claude Code (skills, agents) e pacote releaselab-agent (LangGraph, RAG)
 deploy/                imagem e Compose do servidor
 examples/              aplicações que quebram de propósito, e suas correções
 ```
@@ -243,4 +322,5 @@ examples/              aplicações que quebram de propósito, e suas correçõe
 
 O painel visual. Ele tem um mock em aprovação e será um cliente da API como os outros: tudo o que o mock
 mostra já sai de `/v1/overview`, `/v1/projects` e `/v1/releases`. Ficam fora, como no plano, um editor de
-jornadas, a execução de código de terceiros na nuvem e integrações além do GitHub.
+jornadas, a execução de código de terceiros na nuvem e outras integrações (GitLab, Slack, Jira, Kubernetes); em
+qualquer CI, o comando e o código de saída já bastam.
