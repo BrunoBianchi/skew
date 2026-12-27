@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/BrunoBianchi/skew/internal/report"
@@ -59,6 +60,8 @@ func releaselab(t *testing.T, dir string, args ...string) (*report.Report, strin
 }
 
 func TestExamples(t *testing.T) {
+	// O Vite recusa dois builds simultâneos no mesmo projeto.
+	var vite sync.Mutex
 	for _, c := range []struct {
 		config     string
 		want       verdict.Status
@@ -72,6 +75,10 @@ func TestExamples(t *testing.T) {
 	} {
 		t.Run(c.config, func(t *testing.T) {
 			t.Parallel()
+			if strings.HasPrefix(c.config, "vite-skew/") {
+				vite.Lock()
+				defer vite.Unlock()
+			}
 			r, out, code := releaselab(t, "../examples", "-c", c.config)
 			if r == nil {
 				t.Fatal("nenhum relatório foi gerado")

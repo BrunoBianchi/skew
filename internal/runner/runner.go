@@ -400,6 +400,7 @@ func (r *runner) once(ctx context.Context, s config.Scenario, transition string,
 		Log:       logs.open("playwright.log"),
 		Env:       r.testEnv(vars, px.Origin(), ctl, to),
 	})
+	px.Close()
 	run.Timeline = tl.Snapshot()
 	if errors.Is(err, context.DeadlineExceeded) {
 		return fail(fmt.Errorf("o teste passou do limite de %s", r.cfg.Playwright.Timeout))

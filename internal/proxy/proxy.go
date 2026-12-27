@@ -24,7 +24,10 @@ import (
 	"github.com/BrunoBianchi/skew/internal/timeline"
 )
 
-const maxBody = 16 << 10
+const (
+	maxBody    = 16 << 10
+	closeGrace = 2 * time.Second
+)
 
 // Upstream é a versão que atende as requisições.
 type Upstream struct {
@@ -108,8 +111,11 @@ func (p *Proxy) Active() *Upstream { return p.active.Load() }
 // Switch passa a encaminhar novas requisições para up.
 func (p *Proxy) Switch(up *Upstream) { p.active.Store(up) }
 
-// Close encerra o proxy e as conexões abertas.
+// Close espera as respostas em andamento, para que a linha do tempo fique completa, e encerra o proxy.
 func (p *Proxy) Close() {
+	ctx, cancel := context.WithTimeout(context.Background(), closeGrace)
+	defer cancel()
+	p.server.Shutdown(ctx)
 	p.server.Close()
 	p.upstream.CloseIdleConnections()
 }
