@@ -18,18 +18,18 @@ jobs:
         with:
           go-version: stable
           cache: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
       - run: go test ./...
-      - name: Compilar
-        run: |
-          mkdir -p dist
-          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
-            os=${target%/*} arch=${target#*/}
-            CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath \
-              -ldflags "-s -w -X github.com/BrunoBianchi/skew/internal/version.value=$GITHUB_REF_NAME" -o dist/releaselab ./cmd/releaselab
-            tar -C dist -czf "dist/releaselab_${os}_${arch}.tar.gz" releaselab
-            rm dist/releaselab
-          done
-          cd dist && sha256sum ./*.tar.gz | sed 's|\./||' > checksums.txt && cat checksums.txt
+      - run: scripts/package.sh "$GITHUB_REF_NAME"
+      - run: npm ci && npx playwright install --with-deps chromium
+        working-directory: examples
+      - run: scripts/test-packages.sh
       - name: Publicar
         env:
           GH_TOKEN: ${{ github.token }}

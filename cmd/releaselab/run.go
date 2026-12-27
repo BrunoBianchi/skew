@@ -24,6 +24,7 @@ import (
 type job struct {
 	file string
 	out  string
+	json bool
 	config.Overrides
 }
 
@@ -33,6 +34,7 @@ func (j *job) flags(f *flag.FlagSet) {
 	f.StringVar(&j.Profile, "profile", "", "perfil: quick, release ou um declarado em profiles")
 	f.StringVar(&j.Scenario, "scenario", "", "executa só este cenário")
 	f.IntVar(&j.Repeat, "repeat", 0, "repetições de cada transição")
+	f.BoolVar(&j.json, "json", false, "escreve o relatório em JSON na saída padrão e o progresso na saída de erro")
 }
 
 func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer) (int, error) {
@@ -152,6 +154,10 @@ func lastReport(file, dir string) (*report.Report, error) {
 }
 
 func (j *job) run(ctx context.Context, stdout, stderr io.Writer) (int, error) {
+	progress := stdout
+	if j.json {
+		progress = stderr
+	}
 	cfg, err := config.Load(j.file, j.Overrides)
 	if err != nil {
 		writeGitHub(untested, "ERROR", false, "")
@@ -167,15 +173,20 @@ func (j *job) run(ctx context.Context, stdout, stderr io.Writer) (int, error) {
 			fmt.Fprintf(stderr, "aviso: o servidor não foi avisado do início: %v\n", err)
 		}
 	}
-	rep, dir, err := execute(ctx, cfg, j.out, about, stdout)
+	rep, dir, err := execute(ctx, cfg, j.out, about, progress)
 	if err != nil {
 		writeGitHub(untested, "ERROR", false, dir)
 		return 0, err
 	}
 	writeGitHub(report.Markdown(rep), string(rep.Verdict), rep.Approved, dir)
-	fmt.Fprintf(stdout, "\nrelatório: %s\n", filepath.Join(dir, "report.html"))
+	fmt.Fprintf(progress, "\nrelatório: %s\n", filepath.Join(dir, "report.html"))
 	if server != nil {
-		deliver(ctx, server, cfg, dir, stdout, stderr)
+		deliver(ctx, server, cfg, dir, progress, stderr)
+	}
+	if j.json {
+		if err := json.NewEncoder(stdout).Encode(rep); err != nil {
+			return 0, &runner.InternalError{Err: err}
+		}
 	}
 	return rep.Conclude(), nil
 }

@@ -14,6 +14,7 @@ import (
 )
 
 // project cria um projeto cuja aplicação encerra ao subir: a execução termina rápido, sem conseguir testar.
+// O interpretador de mentira dispensa o Playwright, que não chega a ser usado.
 func project(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -21,11 +22,11 @@ func project(t *testing.T) string {
 versions:
   A: {git: main, start: "true"}
   B: {path: ., start: "true"}
+playwright: {python: "true"}
 scenarios:
-  - {id: compra, test: compra.spec.ts}
+  - {id: compra, test: compra_test.py}
 `), 0o644)
-	os.WriteFile(filepath.Join(dir, "compra.spec.ts"), nil, 0o644)
-	os.WriteFile(filepath.Join(dir, "package.json"), []byte("{}"), 0o644)
+	os.WriteFile(filepath.Join(dir, "compra_test.py"), nil, 0o644)
 	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "."}, {"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"}} {
 		cmd := exec.Command("git", args...)
 		cmd.Dir = dir

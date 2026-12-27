@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Set
+from typing import Any, Dict, Iterator, List, Set, cast
 
 import pytest
 
@@ -28,7 +28,7 @@ def release(request: pytest.FixtureRequest) -> Iterator[Release]:
     if not _active():
         yield Release()
         return
-    result = request.config.pluginmanager.get_plugin(_RESULT)
+    result = cast("_Result", request.config.pluginmanager.get_plugin(_RESULT))
     active = ActiveRelease(request.getfixturevalue("page"), result.path.parent, result.attachments)
     yield active
     active.screenshot("releaselab-final")

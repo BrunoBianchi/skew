@@ -75,6 +75,34 @@ jobs:
         env:
           RELEASELAB_E2E: '1'
 
+  # Os pacotes que uma release publica, instalados em projetos novos.
+  pacotes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Testar o código dos pacotes
+        run: |
+          python -m pip install -q pytest-playwright mypy
+          python -m mypy && PYTHONPATH=. python -m pytest -q tests
+          cd ../node && node --test
+        working-directory: sdk/python
+      - run: scripts/package.sh v0.0.1
+      - run: npm ci && npx playwright install --with-deps chromium
+        working-directory: examples
+      - run: scripts/test-packages.sh
+
   # O servidor como ele é instalado: a imagem, o banco e o primeiro token.
   servidor:
     runs-on: ubuntu-latest

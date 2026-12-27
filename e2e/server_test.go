@@ -53,11 +53,15 @@ func TestServer(t *testing.T) {
 		cmd.Env = append(os.Environ(), "RELEASELAB_DATABASE_URL="+address.String())
 		return cmd
 	}
-	out, err := command("token", "create", "--org", "acme", "--name", "teste").Output()
-	if err != nil {
-		t.Fatal(err)
+	newToken := func(role string) string {
+		out, err := command("token", "create", "--org", "acme", "--name", role, "--role", role).Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		token, _, _ := strings.Cut(string(out), "\n")
+		return token
 	}
-	token, _, _ := strings.Cut(string(out), "\n")
+	token := newToken("write")
 
 	free, _ := net.Listen("tcp", "127.0.0.1:0")
 	listen := free.Addr().String()
@@ -166,25 +170,24 @@ func TestServer(t *testing.T) {
 		t.Errorf("sync: %s", got)
 	}
 
-	// O servidor executa o projeto que o operador declarou, com o mesmo motor.
-	var run api.Run
-	get("POST", "/v1/runs", api.RunRequest{Project: "estoque-web"}, &run)
-	for deadline := time.Now().Add(90 * time.Second); run.FinishedAt == nil; time.Sleep(200 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("a execução não terminou")
+	// O servidor executa o projeto que o operador declarou, com o mesmo motor. Quem pede é o cliente de Python;
+	// o de Node confere o resultado.
+	client := func(name string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command(name, args...)
+		cmd.Env = append(os.Environ(), "PYTHONPATH=../sdk/python", "PYTHONDONTWRITEBYTECODE=1",
+			"RELEASELAB_SERVER_URL="+server, "RELEASELAB_SERVER_TOKEN="+token)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s: %v\n%s", name, err, out)
 		}
-		get("GET", "/v1/runs/"+run.ID, nil, &run)
+		return strings.TrimSpace(string(out))
 	}
-	if run.Status != api.RunDone {
-		t.Fatalf("execução: %+v", run)
-	}
-	get("GET", "/v1/releases/"+run.ReleaseID, nil, &detail)
+	candidate := detail.B.ID
+	id := client("python3", "testdata/cliente.py", candidate)
+	get("GET", "/v1/releases/"+id, nil, &detail)
 	if detail.Verdict != verdict.TransitionRegression || detail.Project != "estoque-web" {
 		t.Errorf("release executada pelo servidor: %+v", detail.Release)
 	}
-	var overview api.Overview
-	get("GET", "/v1/overview", nil, &overview)
-	if overview.Releases != 3 || overview.Projects != 2 || len(overview.RegressionsOpen) != 2 {
-		t.Errorf("visão geral: %+v", overview)
-	}
+	client("node", "testdata/cliente.js", candidate, id, newToken("admin"))
 }

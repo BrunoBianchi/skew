@@ -2,6 +2,27 @@
   "name": "releaselab",
   "version": "0.0.0-embedded",
   "description": "Testa se quem está usando a aplicação sobrevive ao próximo deploy.",
+  "keywords": [
+    "playwright",
+    "deploy",
+    "version-skew",
+    "testing"
+  ],
+  "homepage": "https://github.com/BrunoBianchi/skew",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/BrunoBianchi/skew.git",
+    "directory": "sdk/node"
+  },
+  "bin": {
+    "releaselab": "bin/releaselab.js"
+  },
+  "files": [
+    "*.js",
+    "*.d.ts",
+    "bin",
+    "native"
+  ],
   "main": "index.js",
   "types": "index.d.ts",
   "exports": {
