@@ -1,0 +1,24 @@
+diff --git a/server/orders.js b/server/orders.js
+--- a/server/orders.js
++++ b/server/orders.js
+@@ -18,8 +18,8 @@ router.post('/api/orders', async (req, res) => {
+-  const { quantidade, sku } = req.body;
+-  if (!Number.isInteger(quantidade)) return res.status(400).json({ error: 'campo quantidade ausente' });
+-  const order = await orders.create({ sku, amount: quantidade });
++  const { quantity, sku } = req.body;
++  if (!Number.isInteger(quantity)) return res.status(400).json({ error: 'campo quantity ausente' });
++  const order = await orders.create({ sku, amount: quantity });
+   res.status(201).json(order);
+ });
+diff --git a/web/src/OrderForm.tsx b/web/src/OrderForm.tsx
+--- a/web/src/OrderForm.tsx
++++ b/web/src/OrderForm.tsx
+@@ -31,7 +31,7 @@ export function OrderForm({ sku }: Props) {
+     const res = await fetch('/api/orders', {
+       method: 'POST',
+       headers: { 'content-type': 'application/json' },
+-      body: JSON.stringify({ sku, quantidade: amount }),
++      body: JSON.stringify({ sku, quantity: amount }),
+     });
+     setMessage(res.ok ? 'Pedido salvo' : 'Não foi possível salvar');
+   }

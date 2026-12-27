@@ -128,7 +128,18 @@ RELEASELAB_BIN=../bin/releaselab uv run pytest tests/test_engine.py   # com o mo
 RELEASELAB_BIN=../bin/releaselab uv run python tests/live.py    # com um modelo de verdade
 ```
 
-`tests/live.py` roda sete projetos quebrados de propósito e confere se a causa está certa e se o motor aprova a correção.
-Por padrão ele usa `tests/claude_proxy.py`, um proxy local que responde pela API usando o Claude Code da sua máquina,
-sempre com o Sonnet 5.6 e esforço `low`. **O proxy é só para esses testes.** O produto precisa de uma chave da API: o
-acesso de uma pessoa ao Claude Code não pode atender outras.
+`tests/live.py` roda nove projetos com defeito e confere se a causa está certa e se o motor aprova a correção. Um deles
+esqueceu de trocar de versão no teste; outro traz no código uma instrução falsa para o modelo. Por padrão ele usa
+`tests/claude_proxy.py`, um proxy local que responde pela API usando o Claude Code da sua máquina, sempre com o Sonnet
+5.6 e esforço `low`. **O proxy é só para esses testes.** O produto precisa de uma chave da API: o acesso de uma pessoa ao
+Claude Code não pode atender outras.
+
+As skills são avaliadas com e sem o plugin, nos casos de `evals/`:
+
+```bash
+CLAUDE_CODE_EFFORT_LEVEL=low claude plugin eval . --model sonnet --judge-model sonnet --runs 2 -j 4 \
+  --allow-tools Write Edit --scaffold --no-publish
+```
+
+Os dois comandos usam um modelo de verdade e consomem créditos. O juiz padrão da avaliação de plugins, menor, reprova
+respostas certas em português; por isso o `--judge-model`.

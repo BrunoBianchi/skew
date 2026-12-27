@@ -33,7 +33,7 @@ def evaluate(name: str, run: int, folder: Path) -> dict[str, Any]:
     config = case.write(folder / f"{name}-{run}" / "projeto")
     engine = subprocess.run([BINARY, "run", "-c", str(config)], capture_output=True, text=True, check=False)
     row: dict[str, Any] = {"case": name, "run": run, "ok": False}
-    if engine.returncode != 1:
+    if engine.returncode not in (1, 2):  # reprovado ou inconclusivo
         return row | {"note": f"o motor saiu com {engine.returncode}: {(engine.stdout + engine.stderr)[-1500:]}"}
     start = time.monotonic()
     settings = Settings(model=chat_model(), embeddings=None, binary=BINARY)

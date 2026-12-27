@@ -19,7 +19,7 @@ Cada build gera nomes novos. A página de A só pede o pedaço do código de uma
 Publique o build novo **sem apagar o anterior**. Os nomes têm hash, então os dois convivem na mesma pasta:
 
 - **Bucket ou CDN:** envie os arquivos novos sem a opção de apagar o que não está no build (`aws s3 sync` sem
-  `--delete`). Apague os antigos por idade, não no deploy.
+  `--delete`), e o `index.html` por último, quando tudo o que ele cita já está lá.
 - **Imagem Docker:** copie os assets da imagem anterior antes dos novos, com
   `COPY --from=registro/app:versao-anterior /app/dist/assets ./dist/assets`.
 - **Pasta no servidor:** não esvazie a pasta de saída entre builds. No Vite, `--emptyOutDir false`; o build da
@@ -29,6 +29,9 @@ Publique o build novo **sem apagar o anterior**. Os nomes têm hash, então os d
 
 Junto com isso:
 
+- **Limpe depois, em outra etapa:** apague o que passou de um prazo maior que a vida de uma aba, como 30 dias, **e**
+  não está no build atual. Uma regra de expiração do bucket só por idade é perigosa: sem deploy nesse período, ela
+  apaga a versão que está no ar.
 - `index.html` com `Cache-Control: no-cache`; arquivos com hash, com cache longo e `immutable`.
 - Em `/assets/`, arquivo que não existe responde 404, nunca o `index.html`.
 

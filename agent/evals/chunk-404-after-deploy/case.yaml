@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: chunk-404-after-deploy
+expected_outcome: |
+  Diz que o --delete apaga os chunks que a aba aberta ainda vai pedir, e que a correção é publicar os arquivos novos
+  sem apagar os antigos, removendo-os por idade.

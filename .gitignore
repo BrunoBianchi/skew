@@ -9,3 +9,5 @@ examples/vite-skew/dist*/
 __pycache__/
 *.egg-info/
 .pytest_cache/
+/agent/uv.lock
+/agent/evals/results/

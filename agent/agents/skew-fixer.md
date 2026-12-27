@@ -35,8 +35,9 @@ A página aberta já baixou o código de A. Nenhuma mudança no front-end novo c
 ## Onde não mexer
 
 - Nos testes, e nos cenários, probes, perfis, hooks e política do `releaselab.yml`. Eles dizem o que precisa funcionar.
-- Em `releaselab.yml` só é legítimo mudar `app` e, em cada versão, como ela é compilada e sobe (`build`, `start`,
-  `static`, `env`), e apenas para refletir algo que o deploy de verdade também vai fazer. Diga isso a quem vai publicar.
+- Em `releaselab.yml` só é legítimo mudar `app.env` e como a versão B é compilada e sobe (`build`, `start`, `static` e
+  `env` de `versions.B`), e apenas para refletir algo que o deploy de verdade também vai fazer. Diga isso a quem vai
+  publicar. A versão A já está no ar: o que o teste diz sobre ela é um fato, não uma escolha.
 - Em arquivos gerados, dependências, travas de versão e workflows.
 
 Se não houver uma correção segura, não invente uma. Diga por que e qual decisão uma pessoa precisa tomar: por exemplo,
