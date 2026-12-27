@@ -37,7 +37,9 @@ func TestURLAndText(t *testing.T) {
 	if got, want := s.URL(u), "/api?pagina=2&access_token=[REMOVIDO]&q=[REMOVIDO]"; got != want {
 		t.Errorf("URL = %s, esperado %s", got, want)
 	}
-	for _, secret := range []string{"Bearer abcdefgh12345", "eyJhbGciOi.eyJzdWIi.c2ln", "ghp_abcdefghijklmnopqrst", "123.456.789-09"} {
+	x := strings.Repeat("x", 40)
+	for _, secret := range []string{"Bearer abcdefgh12345", "eyJhbGciOi.eyJzdWIi.c2ln", "ghp_abcdefghijklmnopqrst", "123.456.789-09",
+		"rl_" + x, "sk-proj-" + x, "glpat-" + x, "xoxb-" + x, "AKIA" + strings.Repeat("A", 16)} {
 		if got := s.Text("erro: " + secret); got != "erro: [REMOVIDO]" {
 			t.Errorf("Text não mascarou %s: %s", secret, got)
 		}
@@ -56,6 +58,7 @@ func TestLog(t *testing.T) {
 		"TypeError: Cannot read properties of undefined (reading 'quantity')":  "TypeError: Cannot read properties of undefined (reading 'quantity')",
 		"SyntaxError: Unexpected token '<', \"<!doctype \"":                    "SyntaxError: Unexpected token '<', \"<!doctype \"",
 		"SessionError: a sessão expirou":                                       "SessionError: a sessão expirou",
+		"classe risk-assessment-panel-header-row":                              "classe risk-assessment-panel-header-row",
 		"GET http://localhost:3000/api/orders → HTTP 400 em /home/pessoa/loja": "GET http://localhost:3000/api/orders → HTTP 400 em /home/pessoa/loja",
 	} {
 		if got := s.Text(in); got != want {

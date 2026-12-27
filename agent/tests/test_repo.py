@@ -27,9 +27,18 @@ def test_secrets_never_leave(project: Project) -> None:
         assert TOKEN not in "".join(h.text for h in tree.search("token"))
 
 
-@pytest.mark.parametrize("text", ["sk-ant-api03-" + "x" * 30, "AKIA" + "A" * 16, "xoxb-1234567890-abc", TOKEN])
+@pytest.mark.parametrize(
+    "text", ["sk-ant-api03-" + "x" * 30, "rl_" + "x" * 43, "AKIA" + "A" * 16, "xoxb-1234567890-abc", TOKEN]
+)
 def test_redact(text: str) -> None:
     assert redact(f"antes {text} depois") == f"antes {MASK} depois"
+
+
+@pytest.mark.parametrize(
+    "text", ["class='risk-assessment-panel-header-row'", "url_da_api_de_pedidos_que_e_bem_comprida"]
+)
+def test_common_names_are_not_credentials(text: str) -> None:
+    assert redact(text) == text
 
 
 def test_only_what_git_knows(project: Project) -> None:
