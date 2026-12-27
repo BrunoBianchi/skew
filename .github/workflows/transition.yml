@@ -10,11 +10,15 @@ on:
         type: string
         default: releaselab.yml
       a:
-        description: "Versão A: branch, tag, SHA, auto, base ou latest-release. Vazio usa a configuração."
+        description: "Versão A: branch, tag, SHA, auto, deployed, latest-release ou base. Vazio usa a configuração."
         type: string
         default: ''
       b:
         description: Versão B. Vazio usa a configuração.
+        type: string
+        default: ''
+      profile:
+        description: Perfil de execução, como quick ou release. Vazio executa o que a configuração pede.
         type: string
         default: ''
       repeat:
@@ -24,20 +28,35 @@ on:
       node-version:
         type: string
         default: '22'
+      python-version:
+        type: string
+        default: '3.13'
       tests-directory:
-        description: Pasta com o package.json dos testes Playwright.
+        description: Pasta com as dependências dos testes (package.json ou requirements.txt).
         type: string
         default: .
       install-command:
+        description: Comando que instala as dependências. Vazio usa o gerenciador que o projeto já usa.
         type: string
-        default: npm ci
+        default: ''
       artifact-name:
         type: string
         default: releaselab
+      server-url:
+        description: Endereço do servidor do ReleaseLab. Vazio não envia nada.
+        type: string
+        default: ''
+    secrets:
+      server-token:
+        description: Token de escrita do servidor.
+        required: false
     outputs:
       verdict:
         description: Veredito geral.
         value: ${{ jobs.transicao.outputs.verdict }}
+      approved:
+        description: true só quando a entrega está liberada.
+        value: ${{ jobs.transicao.outputs.approved }}
 
 jobs:
   transicao:
@@ -45,9 +64,11 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+      deployments: read
       pull-requests: write
     outputs:
       verdict: ${{ steps.releaselab.outputs.verdict }}
+      approved: ${{ steps.releaselab.outputs.approved }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -63,18 +84,23 @@ jobs:
         with:
           node-version: ${{ inputs.node-version }}
           package-manager-cache: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ inputs.python-version }}
       - name: Instalar os testes
-        working-directory: ${{ inputs.tests-directory }}
         env:
+          CONFIG: ${{ inputs.config }}
+          DIRECTORY: ${{ inputs.tests-directory }}
           INSTALL: ${{ inputs.install-command }}
-        run: |
-          bash -c "$INSTALL"
-          npx playwright install --with-deps chromium
+        run: .releaselab/action/scripts/setup-tests.sh
       - id: releaselab
         uses: ./.releaselab/action
         with:
           config: ${{ inputs.config }}
           a: ${{ inputs.a }}
           b: ${{ inputs.b }}
+          profile: ${{ inputs.profile }}
           repeat: ${{ inputs.repeat }}
           artifact-name: ${{ inputs.artifact-name }}
+          server-url: ${{ inputs.server-url }}
+          server-token: ${{ secrets.server-token }}

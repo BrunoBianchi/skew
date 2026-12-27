@@ -46,8 +46,11 @@ func Local(ctx context.Context, dir string) (*Source, error) {
 	s := &Source{repoDir: root}
 	out, _ := git(ctx, root, "rev-parse", "--is-shallow-repository")
 	s.shallow = out == "true"
-	if remote, err := git(ctx, root, "remote", "get-url", "origin"); err == nil {
-		s.slug = slugFromRemote(remote)
+	// O endereço pode estar abreviado por uma regra insteadOf, que só o segundo comando expande.
+	for _, args := range [][]string{{"config", "--get", "remote.origin.url"}, {"remote", "get-url", "origin"}} {
+		if remote, err := git(ctx, root, args...); err == nil && s.slug == "" {
+			s.slug = slugFromRemote(remote)
+		}
 	}
 	return s, nil
 }
@@ -219,6 +222,10 @@ func (s *Source) base(ctx context.Context) (*Checkout, error) {
 	if base := event.PullRequest.Base; base.SHA != "" {
 		sha, _, err := s.fetch(ctx, base.SHA)
 		return &Checkout{Label: base.Ref, SHA: sha, Notice: "versão resolvida para a base do pull request (" + base.Ref + ")"}, err
+	}
+	if group := event.MergeGroup; group.BaseSHA != "" {
+		sha, _, err := s.fetch(ctx, group.BaseSHA)
+		return &Checkout{Label: branchOrTag(group.BaseRef), SHA: sha, Notice: "versão resolvida para a base da merge queue"}, err
 	}
 	if event.Before != "" && strings.Trim(event.Before, "0") != "" {
 		// Depois de um force-push o commit anterior pode não existir mais no remoto.

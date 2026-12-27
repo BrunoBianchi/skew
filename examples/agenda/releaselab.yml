@@ -7,8 +7,10 @@ app:
 
 versions:
   A:
+    label: 1.8.0
     env: { VERSAO: 1.8.0 }
   B:
+    label: 1.9.0
     env: { VERSAO: 1.9.0 }
 
 probes:

@@ -42,10 +42,13 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: examples/package-lock.json
-      - run: npm ci
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: npm ci && npx playwright install --with-deps chromium
         working-directory: examples
-      - run: npx playwright install --with-deps chromium
-        working-directory: examples
+      - run: python -m venv .venv && .venv/bin/pip install -q -r requirements.txt && .venv/bin/playwright install chromium
+        working-directory: examples/agenda
       - run: go test ./e2e -count=1 -v
         env:
           RELEASELAB_E2E: '1'
@@ -81,10 +84,16 @@ jobs:
   workflow-reutilizavel:
     permissions:
       contents: read
+      deployments: read
       pull-requests: write
+    strategy:
+      matrix:
+        include:
+          - { exemplo: estoque, testes: examples }
+          - { exemplo: agenda, testes: examples/agenda }
     uses: ./.github/workflows/transition.yml
     with:
-      config: examples/estoque/releaselab.corrigido.yml
-      tests-directory: examples
+      config: examples/${{ matrix.exemplo }}/releaselab.corrigido.yml
+      tests-directory: ${{ matrix.testes }}
       a: ${{ github.head_ref || github.ref_name }}
-      artifact-name: exemplo-github
+      artifact-name: exemplo-github-${{ matrix.exemplo }}

@@ -25,11 +25,13 @@ import (
 const usage = `releaselab testa se quem está usando a aplicação sobrevive ao próximo deploy.
 
 Uso:
-  releaselab run       executa os cenários do releaselab.yml
-  releaselab validate  confere a configuração sem executar nada
-  releaselab init      cria releaselab.yml, um teste de exemplo e o workflow do GitHub
-  releaselab sdk       instala a fixture no projeto de testes em Node, para o editor reconhecer os tipos
-  releaselab version   mostra a versão
+  releaselab init            cria releaselab.yml, um teste de exemplo e o workflow do GitHub
+  releaselab run             executa os cenários do releaselab.yml
+  releaselab validate        confere a configuração sem executar nada
+  releaselab github install  abre um pull request que automatiza o teste a cada mudança e a cada release
+  releaselab hooks install   cria hooks locais do git: confere no commit, testa rápido no push
+  releaselab sdk             instala a fixture no projeto de testes em Node, para o editor reconhecer os tipos
+  releaselab version         mostra a versão
 
 Códigos de saída: 0 aprovado, 1 reprovado, 2 inconclusivo ou erro de configuração e ambiente,
 3 falha interna do ReleaseLab. Só o 0 libera a entrega.
@@ -55,7 +57,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 		return verdict.ExitInconclusive
 	}
 	commands := map[string]func(context.Context, []string, io.Writer, io.Writer) (int, error){
-		"run": cmdRun, "validate": cmdValidate, "init": cmdInit, "sdk": cmdSDK,
+		"run": cmdRun, "validate": cmdValidate, "init": cmdInit, "sdk": cmdSDK, "github": cmdGitHub, "hooks": cmdHooks,
 		"version": func(_ context.Context, _ []string, out, _ io.Writer) (int, error) {
 			fmt.Fprintln(out, version.Name("releaselab"))
 			return 0, nil

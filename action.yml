@@ -9,7 +9,7 @@ inputs:
     description: Caminho do releaselab.yml, relativo à raiz do repositório.
     default: releaselab.yml
   a:
-    description: "Ref git da versão A: branch, tag, SHA, auto, base ou latest-release. Vazio usa a configuração."
+    description: "Ref git da versão A: branch, tag, SHA, auto, deployed, latest-release ou base. Vazio usa a configuração."
     default: ''
   b:
     description: Ref git da versão B. Vazio usa a configuração (por padrão, o código do checkout).
@@ -19,6 +19,9 @@ inputs:
     default: ''
   image-b:
     description: Imagem Docker da versão B.
+    default: ''
+  profile:
+    description: Perfil de execução, como quick ou release. Vazio executa o que a configuração pede.
     default: ''
   scenario:
     description: Executa só este cenário.
@@ -33,13 +36,22 @@ inputs:
     description: Nome do artefato com o relatório. Use nomes diferentes para execuções no mesmo workflow.
     default: releaselab
   github-token:
-    description: Token usado para baixar versões e comentar.
+    description: Token usado para baixar versões e comentar. Para reconhecer a versão em produção, precisa de deployments read.
     default: ${{ github.token }}
+  server-url:
+    description: Endereço do servidor do ReleaseLab. Vazio não envia nada.
+    default: ''
+  server-token:
+    description: Token de escrita do servidor. Sem ele, nada é enviado.
+    default: ''
 
 outputs:
   verdict:
     description: PASS, FAIL, TRANSITION_REGRESSION, FLAKY, INCONCLUSIVE ou ERROR.
     value: ${{ steps.run.outputs.verdict }}
+  approved:
+    description: true só quando a entrega está liberada.
+    value: ${{ steps.run.outputs.approved }}
   report:
     description: Pasta do relatório no runner.
     value: ${{ steps.run.outputs.report }}
@@ -64,14 +76,18 @@ runs:
         REF_B: ${{ inputs.b }}
         IMAGE_A: ${{ inputs.image-a }}
         IMAGE_B: ${{ inputs.image-b }}
+        PROFILE: ${{ inputs.profile }}
         SCENARIO: ${{ inputs.scenario }}
         REPEAT: ${{ inputs.repeat }}
+        RELEASELAB_SERVER_URL: ${{ inputs.server-url }}
+        RELEASELAB_SERVER_TOKEN: ${{ inputs.server-token }}
       run: |
         args=(-c "$CONFIG" --out "$RUNNER_TEMP/releaselab-report")
         if [ -n "$REF_A" ]; then args+=(--a "$REF_A"); fi
         if [ -n "$REF_B" ]; then args+=(--b "$REF_B"); fi
         if [ -n "$IMAGE_A" ]; then args+=(--image-a "$IMAGE_A"); fi
         if [ -n "$IMAGE_B" ]; then args+=(--image-b "$IMAGE_B"); fi
+        if [ -n "$PROFILE" ]; then args+=(--profile "$PROFILE"); fi
         if [ -n "$SCENARIO" ]; then args+=(--scenario "$SCENARIO"); fi
         if [ -n "$REPEAT" ]; then args+=(--repeat "$REPEAT"); fi
         "$RUNNER_TEMP/releaselab-bin/releaselab" run "${args[@]}"

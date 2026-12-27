@@ -16,6 +16,10 @@ type Event struct {
 		Base   ref `json:"base"`
 		Head   ref `json:"head"`
 	} `json:"pull_request"`
+	MergeGroup struct {
+		BaseSHA string `json:"base_sha"`
+		BaseRef string `json:"base_ref"`
+	} `json:"merge_group"`
 	Release struct {
 		Tag string `json:"tag_name"`
 	} `json:"release"`

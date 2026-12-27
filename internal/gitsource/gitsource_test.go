@@ -114,6 +114,7 @@ func TestBaseFromGitHubEvent(t *testing.T) {
 	for name, c := range map[string]struct{ json, want string }{
 		"pull request":       {`{"pull_request":{"base":{"sha":"` + shas[0] + `","ref":"main"}}}`, shas[0]},
 		"push":               {`{"before":"` + shas[1] + `"}`, shas[1]},
+		"merge queue":        {`{"merge_group":{"base_sha":"` + shas[1] + `","base_ref":"refs/heads/main"}}`, shas[1]},
 		"branch nova":        {`{"before":"` + strings.Repeat("0", 40) + `"}`, shas[2]},
 		"push com reescrita": {`{"before":"` + strings.Repeat("a", 40) + `"}`, shas[2]},
 	} {

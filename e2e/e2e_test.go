@@ -1,5 +1,5 @@
 // Package e2e executa o binário contra aplicações e um navegador reais.
-// Requer npm install em examples/ e RELEASELAB_E2E=1.
+// Requer RELEASELAB_E2E=1, npm ci em examples/ e, em examples/agenda, um .venv com requirements.txt instalado.
 package e2e
 
 import (
@@ -72,6 +72,8 @@ func TestExamples(t *testing.T) {
 		{"vite-skew/releaselab.corrigido.yml", verdict.Pass, 0, ""},
 		{"estoque/releaselab.yml", verdict.TransitionRegression, 1, "POST /api/orders → HTTP 400"},
 		{"estoque/releaselab.corrigido.yml", verdict.Pass, 0, ""},
+		{"agenda/releaselab.yml", verdict.TransitionRegression, 1, "POST /consultas → HTTP 401"},
+		{"agenda/releaselab.corrigido.yml", verdict.Pass, 0, ""},
 	} {
 		t.Run(c.config, func(t *testing.T) {
 			t.Parallel()
@@ -215,4 +217,21 @@ func TestInconclusive(t *testing.T) {
 			t.Errorf("motivo: %q", got)
 		}
 	})
+}
+
+// O limite do perfil interrompe os testes, mas o relatório sai e diz o que faltou.
+func TestProfileTimeLimit(t *testing.T) {
+	t.Parallel()
+	app := repo(t, "v2", "import { test } from 'releaselab/playwright';\n"+
+		`test('x', async ({ page, release }) => { await page.goto('/'); await page.waitForTimeout(60_000); });`)
+	yml := filepath.Join(app, "releaselab.yml")
+	raw, _ := os.ReadFile(yml)
+	os.WriteFile(yml, append(raw, "profiles: {quick: {max_duration: 4s}}\n"...), 0o644)
+	r, _, code := releaselab(t, app, "--profile", "quick")
+	if r == nil || r.Verdict != verdict.Inconclusive || code != verdict.ExitInconclusive || r.Profile != "quick" {
+		t.Fatalf("código %d, relatório %+v", code, r)
+	}
+	if cells := r.Scenarios[0].Cells; len(cells) != 1 || !strings.Contains(cells[0].Runs[0].Error, "limite de 4s do perfil quick") {
+		t.Errorf("%+v", cells)
+	}
 }
