@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path"
 	"path/filepath"
 	"slices"
@@ -65,6 +66,40 @@ func Decode(raw []byte) (*Report, error) {
 		return nil, fmt.Errorf("o veredito não confere com as execuções: o relatório diz %s, as execuções dão %s", claimed, r.Verdict)
 	}
 	return &r, nil
+}
+
+// Read lê o relatório gravado em dir.
+func Read(dir string) (*Report, error) {
+	raw, err := os.ReadFile(filepath.Join(dir, File))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("não há relatório em %s; rode releaselab run antes", dir)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return Decode(raw)
+}
+
+// Failure escolhe a execução que explica o veredito do cenário. Um controle que falha diz mais do que a troca:
+// se B quebra sozinha, a troca quebra pelo mesmo motivo. Devolve nil quando tudo passou.
+func (s *Scenario) Failure() (transition string, run *Run) {
+	for _, t := range []string{verdict.ControlB, verdict.ControlA, verdict.Transition} {
+		for i := range s.Cells {
+			if s.Cells[i].Transition != t {
+				continue
+			}
+			for j := range s.Cells[i].Runs {
+				r := &s.Cells[i].Runs[j]
+				if r.Status == verdict.Pass {
+					continue
+				}
+				if t != verdict.Transition || s.Divergence == nil || s.Divergence.Run == r.Index {
+					return t, r
+				}
+			}
+		}
+	}
+	return "", nil
 }
 
 // evidencePath aceita só arquivos dentro da pasta de evidências, com o caminho já normalizado.

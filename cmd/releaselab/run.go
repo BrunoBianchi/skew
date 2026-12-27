@@ -143,14 +143,7 @@ func lastReport(file, dir string) (*report.Report, error) {
 		}
 		dir = filepath.Join(filepath.Dir(abs), ".releaselab", "report")
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, report.File))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("não há relatório em %s; rode releaselab run antes", dir)
-	}
-	if err != nil {
-		return nil, err
-	}
-	return report.Decode(raw)
+	return report.Read(dir)
 }
 
 func (j *job) run(ctx context.Context, stdout, stderr io.Writer) (int, error) {

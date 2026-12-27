@@ -28,7 +28,7 @@ func upstream(t *testing.T, name string, h http.HandlerFunc) *Upstream {
 func start(t *testing.T, up *Upstream) (*Proxy, *timeline.Timeline) {
 	t.Helper()
 	tl := timeline.New()
-	p, err := Start(Options{Origin: "http://localhost", Timeline: tl, Sanitizer: sanitize.New(nil), CaptureBodies: true}, up)
+	p, err := Start(Options{Origin: "http://localhost", Timeline: tl, Sanitizer: sanitize.New(nil, nil), CaptureBodies: true}, up)
 	if err != nil {
 		t.Fatal(err)
 	}

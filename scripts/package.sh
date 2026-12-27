@@ -18,16 +18,14 @@ build() { # programa, sistema, arquitetura, destino
 }
 
 for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
-  os=${target%/*} arch=${target#*/}
-  build releaselab "$os" "$arch" "$work/native/releaselab_${os}_${arch}"
-  mkdir "$work/bin"
-  cp "$work/native/releaselab_${os}_${arch}" "$work/bin/releaselab"
-  tar -C "$work/bin" -czf "dist/releaselab_${os}_${arch}.tar.gz" releaselab
+  os=${target%/*} arch=${target#*/} bin="$work/$target"
+  build releaselab "$os" "$arch" "$bin/releaselab"
+  cp "$bin/releaselab" "$work/native/releaselab_${os}_${arch}"
+  tar -C "$bin" -czf "dist/releaselab_${os}_${arch}.tar.gz" releaselab
   if [ "$os" = linux ]; then
-    build releaselab-api "$os" "$arch" "$work/bin/releaselab-api"
-    tar -C "$work/bin" -czf "dist/releaselab-api_${os}_${arch}.tar.gz" releaselab-api
+    build releaselab-api "$os" "$arch" "$bin/releaselab-api"
+    tar -C "$bin" -czf "dist/releaselab-api_${os}_${arch}.tar.gz" releaselab-api
   fi
-  rm -r "$work/bin"
 done
 
 cp -R sdk/python "$work/python"

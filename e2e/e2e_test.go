@@ -35,10 +35,8 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-func releaselab(t *testing.T, dir string, args ...string) (*report.Report, string, int) {
-	t.Helper()
-	out := filepath.Join(t.TempDir(), "report")
-	cmd := exec.Command(bin, append([]string{"run", "--out", out}, args...)...)
+func command(dir string, args ...string) *exec.Cmd {
+	cmd := exec.Command(bin, args...)
 	cmd.Dir = dir
 	// O evento do CI que roda este teste não pode influenciar a escolha da versão A.
 	for _, kv := range os.Environ() {
@@ -46,6 +44,13 @@ func releaselab(t *testing.T, dir string, args ...string) (*report.Report, strin
 			cmd.Env = append(cmd.Env, kv)
 		}
 	}
+	return cmd
+}
+
+func releaselab(t *testing.T, dir string, args ...string) (*report.Report, string, int) {
+	t.Helper()
+	out := filepath.Join(t.TempDir(), "report")
+	cmd := command(dir, append([]string{"run", "--out", out}, args...)...)
 	log, _ := cmd.CombinedOutput()
 	t.Logf("%s", log)
 	raw, err := os.ReadFile(filepath.Join(out, "report.json"))

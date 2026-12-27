@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
@@ -17,6 +16,7 @@ import (
 	"github.com/BrunoBianchi/skew/internal/api"
 	"github.com/BrunoBianchi/skew/internal/config"
 	"github.com/BrunoBianchi/skew/internal/githubapp"
+	"github.com/BrunoBianchi/skew/internal/gitsource"
 	"github.com/BrunoBianchi/skew/internal/report"
 	"github.com/BrunoBianchi/skew/internal/runner"
 )
@@ -34,13 +34,6 @@ func scanRun(row pgx.CollectableRow) (r api.Run, err error) {
 	return r, err
 }
 
-// Uma ref vira argumento do git fetch, onde dois-pontos e sinal de mais teriam outro significado.
-var refPattern = regexp.MustCompile(`^([A-Za-z0-9_][A-Za-z0-9._/-]{0,199}|deployed:[A-Za-z0-9._/-]{1,100})$`)
-
-func validRef(ref string) bool {
-	return ref == "" || refPattern.MatchString(ref) && !strings.Contains(ref, "..")
-}
-
 func overrides(r api.RunRequest) config.Overrides {
 	return config.Overrides{RefA: r.A, RefB: r.B, Profile: r.Profile, Scenario: r.Scenario}
 }
@@ -54,7 +47,7 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request, who *principal
 	if !ok {
 		return fail(http.StatusNotFound, "este servidor não executa o projeto %q; quem o opera declara os projetos ao subir", req.Project)
 	}
-	if !validRef(req.A) || !validRef(req.B) {
+	if req.A != "" && !gitsource.ValidRef(req.A) || req.B != "" && !gitsource.ValidRef(req.B) {
 		return fail(http.StatusUnprocessableEntity, "a e b precisam ser uma branch, tag, SHA ou palavra-chave, como auto e deployed")
 	}
 	if _, err := config.Load(file, overrides(req)); err != nil {
@@ -246,6 +239,8 @@ func (s *Server) perform(ctx context.Context, org int64, run api.Run, about repo
 	if err := report.Prepare(out); err != nil {
 		return nil, false, err
 	}
+	// Um hook de setup escreve direto no registro; ele é mascarado assim que a execução termina.
+	defer func() { runner.Sanitizer(cfg).File(log.Name()) }()
 	rep, err := runner.Run(ctx, runner.Options{Config: cfg, OutDir: out, Log: log, Tool: s.Tool, Context: about})
 	if err != nil {
 		fmt.Fprintf(log, "erro: %v\n", err)

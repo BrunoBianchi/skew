@@ -34,6 +34,7 @@ Uso:
   releaselab hooks install   cria hooks locais do git: confere no commit, testa rápido no push
   releaselab gate            pergunta ao servidor se uma versão foi aprovada
   releaselab sync            envia ao servidor os resultados que ainda não chegaram
+  releaselab mcp             oferece os testes a um agente de programação, pelo Model Context Protocol
   releaselab sdk             instala a fixture no projeto de testes em Node, para o editor reconhecer os tipos
   releaselab version         mostra a versão
 
@@ -63,7 +64,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 	}
 	commands := map[string]func(context.Context, []string, io.Writer, io.Writer) (int, error){
 		"run": cmdRun, "compare": cmdCompare, "reproduce": cmdReproduce, "report": cmdReport, "validate": cmdValidate,
-		"init": cmdInit, "sdk": cmdSDK, "github": cmdGitHub, "hooks": cmdHooks, "gate": cmdGate, "sync": cmdSync,
+		"init": cmdInit, "sdk": cmdSDK, "github": cmdGitHub, "hooks": cmdHooks, "gate": cmdGate, "sync": cmdSync, "mcp": cmdMCP,
 		"version": func(_ context.Context, _ []string, out, _ io.Writer) (int, error) {
 			fmt.Fprintln(out, version.Name("releaselab"))
 			return 0, nil

@@ -51,6 +51,7 @@ func TestRunQueue(t *testing.T) {
 		{"acme write", api.RunRequest{Project: "loja", A: "--upload-pack=x"}, 422},
 		{"acme write", api.RunRequest{Project: "loja", B: "main:main"}, 422},
 		{"acme write", api.RunRequest{Project: "loja", B: "a..b"}, 422},
+		{"acme write", api.RunRequest{Project: "loja", B: "pull/7/head"}, 422},
 		{"acme write", api.RunRequest{Project: "loja", Scenario: "não existe"}, 422},
 	} {
 		var e string

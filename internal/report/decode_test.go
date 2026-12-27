@@ -2,6 +2,7 @@ package report
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -72,6 +73,32 @@ func TestPartialIsVisible(t *testing.T) {
 	for format, text := range map[string]string{"HTML": string(html), "Markdown": Markdown(r)} {
 		if !strings.Contains(strings.ToLower(text), "execução parcial") {
 			t.Errorf("%s não avisa que a execução foi parcial", format)
+		}
+	}
+}
+
+func TestFailure(t *testing.T) {
+	cell := func(transition string, runs ...verdict.Status) Cell {
+		c := Cell{Transition: transition}
+		for i, s := range runs {
+			c.Runs = append(c.Runs, Run{Index: i + 1, Status: s})
+		}
+		return c
+	}
+	for want, s := range map[string]Scenario{
+		"/0":    {Cells: []Cell{cell("A-A", "PASS"), cell("B-B", "PASS"), cell("A-B", "PASS")}},
+		"A-B/1": {Cells: []Cell{cell("A-A", "PASS"), cell("B-B", "PASS"), cell("A-B", "FAIL", "FAIL")}},
+		"A-B/2": {Cells: []Cell{cell("A-A", "PASS"), cell("A-B", "FAIL", "FAIL")}, Divergence: &Divergence{Run: 2}},
+		"B-B/2": {Cells: []Cell{cell("A-A", "PASS"), cell("B-B", "PASS", "FAIL"), cell("A-B", "FAIL")}},
+		"A-A/1": {Cells: []Cell{cell("A-A", "INCONCLUSIVE"), cell("B-B", "PASS"), cell("A-B", "FAIL")}},
+	} {
+		transition, run := s.Failure()
+		index := 0
+		if run != nil {
+			index = run.Index
+		}
+		if got := fmt.Sprintf("%s/%d", transition, index); got != want {
+			t.Errorf("Failure = %s, esperado %s", got, want)
 		}
 	}
 }

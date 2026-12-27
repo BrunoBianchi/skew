@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -210,6 +211,14 @@ func (c *Config) applyOverrides(o Overrides) error {
 		}
 	}
 	return nil
+}
+
+// ProfileNames lista os perfis que esta configuração aceita.
+func (c *Config) ProfileNames() []string {
+	names := map[string]Profile{}
+	maps.Copy(names, builtinProfiles)
+	maps.Copy(names, c.Profiles)
+	return slices.Sorted(maps.Keys(names))
 }
 
 func (c *Config) applyProfile(name string) error {

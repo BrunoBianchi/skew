@@ -81,7 +81,7 @@ func Run(ctx context.Context, opt Options) (*report.Report, error) {
 			Dir: filepath.Join(opt.Config.Dir, pw.Dir), Root: opt.Config.Dir, Temp: tmp,
 			Config: pw.Config, Name: pw.Project, Python: pw.Python,
 		},
-		san:      sanitize.New(opt.Config.Privacy.RedactKeys),
+		san:      Sanitizer(opt.Config),
 		versions: map[string]*launcher.Version{},
 		report: &report.Report{
 			SchemaVersion: report.SchemaVersion,
@@ -101,6 +101,17 @@ func Run(ctx context.Context, opt Options) (*report.Report, error) {
 	r.report.DurationMs = time.Since(r.report.StartedAt).Milliseconds()
 	r.report.Conclude()
 	return r.report, nil
+}
+
+// Sanitizer mascara o que os processos em teste escrevem, inclusive os segredos que eles recebem no ambiente.
+func Sanitizer(cfg *config.Config) *sanitize.Sanitizer {
+	env := os.Environ()
+	for _, v := range cfg.Versions {
+		for name, value := range v.Env {
+			env = append(env, name+"="+value)
+		}
+	}
+	return sanitize.New(cfg.Privacy.RedactKeys, env)
 }
 
 func (r *runner) logf(format string, args ...any) { fmt.Fprintf(r.Log, format+"\n", args...) }
@@ -280,7 +291,7 @@ func (r *runner) prepare(ctx context.Context, v *launcher.Version) error {
 	var out bytes.Buffer
 	id, err := v.Prepare(ctx, &out)
 	if err != nil {
-		return fmt.Errorf("%w\n%s", err, tail(out.String(), 40))
+		return fmt.Errorf("%w\n%s", err, tail(r.san.Text(out.String()), 40))
 	}
 	if id != "" && v.Spec.Image != "" {
 		info := r.report.Versions[v.Name]
@@ -374,7 +385,7 @@ func (r *runner) once(ctx context.Context, s config.Scenario, transition string,
 	}
 	logs := &logFiles{dir: dir}
 	defer func() {
-		logs.close()
+		logs.close(r.san)
 		run.Evidence = append(run.Evidence, r.collectLogs(dir)...)
 	}()
 
@@ -733,11 +744,13 @@ func (l *logFiles) open(name string) io.Writer {
 	return f
 }
 
-func (l *logFiles) close() {
+// close fecha os registros e mascara o que a aplicação escreveu neles.
+func (l *logFiles) close(san *sanitize.Sanitizer) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for _, f := range l.files {
 		f.Close()
+		san.File(f.Name())
 	}
 }
 

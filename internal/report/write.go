@@ -207,7 +207,7 @@ func Markdown(r *Report) string {
 				fmt.Sprintf("%.2fs", float64(d.Event.OffsetMs)/1000), fence(Describe(d.Event)))
 		}
 		if s.Verdict != verdict.Pass {
-			if msg := firstError(s); msg != "" {
+			if msg := failure(s); msg != "" {
 				b.WriteString("\n<details><summary>Erro do teste</summary>\n\n" + fence(msg) + "\n</details>\n")
 			}
 			b.WriteString("\n**Reproduzir:**\n\n" + fence(s.Reproduce))
@@ -216,14 +216,9 @@ func Markdown(r *Report) string {
 	return b.String()
 }
 
-// firstError prefere o erro da transição, que é o que explica o veredito.
-func firstError(s Scenario) string {
-	for i := len(s.Cells) - 1; i >= 0; i-- {
-		for _, run := range s.Cells[i].Runs {
-			if run.Error != "" {
-				return run.Error
-			}
-		}
+func failure(s Scenario) string {
+	if _, run := s.Failure(); run != nil {
+		return run.Error
 	}
 	return ""
 }
@@ -283,7 +278,7 @@ func JUnit(r *Report) ([]byte, error) {
 			}
 		}
 		tc := junitCase{Name: s.ID, Class: r.Project, Time: fmt.Sprintf("%.3f", float64(ms)/1000)}
-		msg := &junitMessage{Message: string(s.Verdict) + ": " + s.Reason, Text: firstError(s)}
+		msg := &junitMessage{Message: string(s.Verdict) + ": " + s.Reason, Text: failure(s)}
 		switch s.Verdict {
 		case verdict.Pass:
 		case verdict.Inconclusive:

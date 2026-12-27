@@ -36,7 +36,7 @@ if grep -Eq '\btest:[^#]*\.py\b' "$root/$CONFIG"; then
   "$python" -m playwright install --with-deps chromium
 fi
 
-if grep -E '\btest:' "$root/$CONFIG" | grep -Evq '\.py\b'; then
+if grep -E '\btest:' "$root/$CONFIG" | grep -Ev '\.py\b' > /dev/null; then
   if [ -z "${INSTALL:-}" ]; then
     if has_lock pnpm-lock.yaml; then
       pnpm install --frozen-lockfile

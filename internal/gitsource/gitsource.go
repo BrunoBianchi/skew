@@ -190,6 +190,20 @@ func Describe(ctx context.Context, dir string) (branch, sha string) {
 
 var shaPattern = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
 
+// Uma ref vira argumento do git fetch, onde dois-pontos e sinal de mais teriam outro significado.
+var refPattern = regexp.MustCompile(`^([A-Za-z0-9_][A-Za-z0-9._/-]{0,199}|deployed:[A-Za-z0-9._/-]{1,100})$`)
+
+// ValidRef diz se uma ref pedida de fora, pela API ou por um agente, pode ser baixada e executada. As refs de
+// pull requests ficam de fora: qualquer pessoa pode criá-las a partir de um fork.
+func ValidRef(ref string) bool {
+	for _, prefix := range []string{"refs/", "pull/", "merge-requests/"} {
+		if strings.HasPrefix(ref, prefix) {
+			return false
+		}
+	}
+	return refPattern.MatchString(ref) && !strings.Contains(ref, "..")
+}
+
 // fetch busca a ref no remoto. Sem rede, cai para o que existe localmente e avisa.
 func (s *Source) fetch(ctx context.Context, ref string) (sha, notice string, err error) {
 	if shaPattern.MatchString(ref) {

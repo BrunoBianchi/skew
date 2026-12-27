@@ -2,10 +2,14 @@
 package sanitize
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
+	"io"
 	"mime"
 	"net/url"
+	"os"
 	"regexp"
 	"strings"
 )
@@ -26,17 +30,39 @@ var patterns = []*regexp.Regexp{
 	regexp.MustCompile(`\b\d{3}\.\d{3}\.\d{3}-\d{2}\b`),
 }
 
-// Sanitizer mascara valores por nome de campo e por formato.
-type Sanitizer struct{ keys []string }
+// Uma senha dentro de um endereço, como em postgres://app:senha@banco/loja.
+var userinfo = regexp.MustCompile(`(\b[A-Za-z][A-Za-z0-9+.-]*://)[^/\s:@]*:[^/\s@]+@`)
 
-// New cria um Sanitizer com os campos padrão mais os informados.
-func New(extra []string) *Sanitizer {
+// Um valor com nome em texto livre: senha=abc, "token": "abc", Set-Cookie: sid=abc.
+var assignment = regexp.MustCompile(`([A-Za-z][A-Za-z0-9_.-]*)(["']?\s*[:=]\s*)("(?:[^"\\]|\\.)*"|'[^']*'|[^\s,;&"')\]}]+)`)
+
+// SessionError: ... é o nome de um erro, não de um segredo.
+var errorName = regexp.MustCompile(`(?:Error|Exception|Warning)$`)
+
+const minSecret = 8 // um valor menor que isso apareceria por acaso no meio de outras palavras
+
+// Sanitizer mascara valores por nome de campo, por formato e, para os segredos conhecidos, por conteúdo.
+type Sanitizer struct {
+	keys    []string
+	secrets *strings.Replacer
+}
+
+// New cria um Sanitizer com os campos padrão mais os informados. De env, uma lista de NOME=valor, os valores
+// com nome sensível são mascarados onde quer que apareçam.
+func New(extra, env []string) *Sanitizer {
 	s := &Sanitizer{keys: append([]string{}, defaultKeys...)}
 	for _, k := range extra {
 		if k = normalize(k); k != "" {
 			s.keys = append(s.keys, k)
 		}
 	}
+	var pairs []string
+	for _, kv := range env {
+		if name, value, _ := strings.Cut(kv, "="); len(value) >= minSecret && s.sensitive(name) {
+			pairs = append(pairs, value, mask)
+		}
+	}
+	s.secrets = strings.NewReplacer(pairs...)
 	return s
 }
 
@@ -56,10 +82,67 @@ func (s *Sanitizer) sensitive(key string) bool {
 
 // Text mascara credenciais e dados pessoais reconhecíveis em texto livre.
 func (s *Sanitizer) Text(t string) string {
+	t = s.secrets.Replace(t)
+	t = userinfo.ReplaceAllString(t, "${1}"+mask+"@")
 	for _, p := range patterns {
 		t = p.ReplaceAllString(t, mask)
 	}
-	return t
+	return assignment.ReplaceAllStringFunc(t, func(m string) string {
+		x := assignment.FindStringSubmatch(m)
+		if !s.sensitive(x[1]) || errorName.MatchString(x[1]) {
+			return m
+		}
+		return x[1] + x[2] + mask
+	})
+}
+
+// File reescreve um arquivo de texto com os dados sensíveis mascarados. Se não conseguir, apaga o arquivo:
+// um registro a menos é melhor que um segredo guardado.
+func (s *Sanitizer) File(path string) (err error) {
+	defer func() {
+		if err != nil {
+			os.Remove(path)
+		}
+	}()
+	in, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.CreateTemp("", "releaselab-log-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(out.Name())
+	defer out.Close()
+	r, w := bufio.NewReader(in), bufio.NewWriter(out)
+	for {
+		line, readErr := r.ReadString('\n')
+		if _, err := w.WriteString(s.Text(line)); err != nil {
+			return err
+		}
+		if errors.Is(readErr, io.EOF) {
+			break
+		}
+		if readErr != nil {
+			return readErr
+		}
+	}
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	if _, err := out.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	dst, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	if _, err = io.Copy(dst, out); err != nil {
+		dst.Close()
+		return err
+	}
+	return dst.Close()
 }
 
 // URL devolve caminho e query, com parâmetros sensíveis mascarados.

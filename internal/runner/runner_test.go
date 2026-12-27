@@ -1,9 +1,13 @@
 package runner
 
 import (
+	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/BrunoBianchi/skew/internal/config"
 	"github.com/BrunoBianchi/skew/internal/control"
 	"github.com/BrunoBianchi/skew/internal/playwright"
 	"github.com/BrunoBianchi/skew/internal/verdict"
@@ -65,5 +69,18 @@ func TestProbeValue(t *testing.T) {
 	}
 	if _, err := probeValue("p", []byte(`{}`), "total"); err == nil {
 		t.Error("campo ausente deveria falhar")
+	}
+}
+
+// O que a aplicação escreve só vai para o relatório depois de mascarado.
+func TestLogsAreMasked(t *testing.T) {
+	t.Setenv("PAGAMENTOS_TOKEN", "valor-do-ambiente")
+	cfg := &config.Config{Versions: map[string]config.Version{"A": {Env: map[string]string{"SECRET_KEY": "valor-da-config"}}}}
+	logs := &logFiles{dir: t.TempDir()}
+	io.WriteString(logs.open("server-A.log"), "pago com valor-do-ambiente\nassinado com valor-da-config\nERROR quantity é obrigatório\n")
+	logs.close(Sanitizer(cfg))
+	got, err := os.ReadFile(filepath.Join(logs.dir, "server-A.log"))
+	if want := "pago com [REMOVIDO]\nassinado com [REMOVIDO]\nERROR quantity é obrigatório\n"; err != nil || string(got) != want {
+		t.Errorf("registro: %q %v", got, err)
 	}
 }
