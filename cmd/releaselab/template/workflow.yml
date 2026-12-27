@@ -1,0 +1,14 @@
+name: ReleaseLab
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  transicao:
+    uses: BrunoBianchi/skew/.github/workflows/transition.yml@main

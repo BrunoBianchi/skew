@@ -1,0 +1,51 @@
+package runner
+
+import (
+	"testing"
+
+	"github.com/BrunoBianchi/skew/internal/control"
+	"github.com/BrunoBianchi/skew/internal/playwright"
+	"github.com/BrunoBianchi/skew/internal/verdict"
+)
+
+func TestClassify(t *testing.T) {
+	pass, fail := playwright.Result{Ran: 1}, playwright.Result{Ran: 1, Failed: 1}
+	for name, c := range map[string]struct {
+		res        playwright.Result
+		st         control.State
+		transition bool
+		want       verdict.Status
+	}{
+		"passou depois da troca":        {pass, control.State{Begins: 1, Switched: true}, true, verdict.Pass},
+		"falhou depois da troca":        {fail, control.State{Begins: 1, Switched: true}, true, verdict.Fail},
+		"nunca trocou":                  {pass, control.State{Begins: 1}, true, verdict.Inconclusive},
+		"controle também exige troca":   {pass, control.State{Begins: 1}, false, verdict.Inconclusive},
+		"falhou antes da troca":         {fail, control.State{Begins: 1}, true, verdict.Inconclusive},
+		"controle falha antes da troca": {fail, control.State{Begins: 1}, false, verdict.Fail},
+		"não usa a fixture":             {pass, control.State{}, true, verdict.Inconclusive},
+		"nenhum teste":                  {playwright.Result{}, control.State{}, true, verdict.Inconclusive},
+		"dois testes no cenário":        {playwright.Result{Ran: 2}, control.State{Begins: 2, Switched: true}, true, verdict.Inconclusive},
+		"B não subiu":                   {fail, control.State{Begins: 1, SwitchError: "x"}, true, verdict.Inconclusive},
+		"B não subiu e teste engoliu":   {pass, control.State{Begins: 1, SwitchError: "x"}, true, verdict.Inconclusive},
+	} {
+		got, msg := classify(&c.res, c.st, c.transition, "")
+		if got != c.want {
+			t.Errorf("%s: %s (%s), esperado %s", name, got, msg, c.want)
+		}
+		if got == verdict.Inconclusive && msg == "" {
+			t.Errorf("%s: inconclusivo sem explicação", name)
+		}
+	}
+}
+
+func TestProbeValue(t *testing.T) {
+	if v, err := probeValue("p", []byte(`{"a":{"total":1}}`), "a.total"); err != nil || v != 1.0 {
+		t.Errorf("%v, %v", v, err)
+	}
+	if v, _ := probeValue("p", []byte("ok\n"), ""); v != "ok" {
+		t.Errorf("texto: %v", v)
+	}
+	if _, err := probeValue("p", []byte(`{}`), "total"); err == nil {
+		t.Error("campo ausente deveria falhar")
+	}
+}

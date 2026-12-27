@@ -1,0 +1,75 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func load(t *testing.T, yaml string, o Overrides) (*Config, error) {
+	t.Helper()
+	f := filepath.Join(t.TempDir(), "releaselab.yml")
+	if err := os.WriteFile(f, []byte(yaml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return Load(f, o)
+}
+
+const minimal = `
+project: x
+app: {start: ./app, env: {MODO: teste, X: "1"}}
+versions:
+  A: {git: auto, env: {X: "2"}}
+scenarios: [{id: s, test: a.spec.ts}]
+`
+
+func TestDefaults(t *testing.T) {
+	c, err := load(t, minimal, Overrides{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := c.Versions["A"], c.Versions["B"]
+	if a.Git != "auto" || a.Start != "./app" || a.Env["X"] != "2" || a.Env["MODO"] != "teste" {
+		t.Errorf("A não herdou app: %+v", a)
+	}
+	if b.Git != "" || b.Start != "./app" || b.Env["X"] != "1" {
+		t.Errorf("B deveria ser a pasta atual: %+v", b)
+	}
+	if s := c.Scenarios[0]; len(s.Transitions) != 3 || s.Repeat != 1 {
+		t.Errorf("padrões do cenário: %+v", s)
+	}
+}
+
+func TestOverrides(t *testing.T) {
+	c, err := load(t, minimal, Overrides{RefA: "v1.0", RefB: "main", Transition: "A-B", Repeat: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Versions["A"].Git != "v1.0" || c.Versions["B"].Git != "main" || c.Scenarios[0].Repeat != 3 || len(c.Scenarios[0].Transitions) != 1 {
+		t.Errorf("overrides ignorados: %+v", c)
+	}
+	if _, err := load(t, minimal, Overrides{Scenario: "nada"}); err == nil {
+		t.Error("cenário inexistente foi aceito")
+	}
+}
+
+func TestInvalid(t *testing.T) {
+	for want, yaml := range map[string]string{
+		"field repetir not found": strings.Replace(minimal, "project: x", "project: x\nrepetir: 2", 1),
+		"project é obrigatório":   strings.Replace(minimal, "project: x", "", 1),
+		"versions.A é obrigat":    strings.Replace(minimal, "A: {", "B: {", 1),
+		"escolha só um":           strings.Replace(minimal, "git: auto", "git: auto, image: x", 1),
+		"port é obrigatória":      strings.Replace(minimal, "git: auto", "image: x", 1),
+		"ref git inválida":        strings.Replace(minimal, "git: auto", `git: "--upload-pack=x"`, 1),
+		"não é suportada":         strings.Replace(minimal, "id: s", "id: s, transitions: [B-A]", 1),
+		"id deve usar":            strings.Replace(minimal, "id: s", "id: ../fora", 1),
+		"informe start":           strings.Replace(minimal, "start: ./app, ", "", 1),
+		"origin deve ser":         strings.Replace(minimal, "project: x", "project: x\norigin: https://app.test", 1),
+		"policy.allow aceita":     strings.Replace(minimal, "project: x", "project: x\npolicy: {allow: [FAIL]}", 1),
+	} {
+		if _, err := load(t, yaml, Overrides{}); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("esperado erro com %q, obtido: %v", want, err)
+		}
+	}
+}

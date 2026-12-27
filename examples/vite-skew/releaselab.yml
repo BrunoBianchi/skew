@@ -1,0 +1,18 @@
+# O deploy apaga os arquivos da versão anterior, e a aba antiga não consegue abrir Relatórios.
+# Resultado esperado: TRANSITION_REGRESSION.
+project: painel-vite
+
+versions:
+  A:
+    build: VITE_RELEASE=2.3.0 npx vite build --outDir dist-a
+    static: dist-a
+  B:
+    build: VITE_RELEASE=2.4.0 npx vite build --outDir dist-b
+    static: dist-b
+
+playwright:
+  dir: ..
+
+scenarios:
+  - id: relatorios-durante-deploy
+    test: tests/relatorios.spec.ts

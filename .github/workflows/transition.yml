@@ -1,0 +1,80 @@
+# Workflow reutilizável: outros repositórios chamam este arquivo com
+#   uses: BrunoBianchi/skew/.github/workflows/transition.yml@main
+name: Testar transição
+
+on:
+  workflow_call:
+    inputs:
+      config:
+        description: Caminho do releaselab.yml.
+        type: string
+        default: releaselab.yml
+      a:
+        description: "Versão A: branch, tag, SHA, auto, base ou latest-release. Vazio usa a configuração."
+        type: string
+        default: ''
+      b:
+        description: Versão B. Vazio usa a configuração.
+        type: string
+        default: ''
+      repeat:
+        description: Repetições de cada transição.
+        type: string
+        default: ''
+      node-version:
+        type: string
+        default: '22'
+      tests-directory:
+        description: Pasta com o package.json dos testes Playwright.
+        type: string
+        default: .
+      install-command:
+        type: string
+        default: npm ci
+      artifact-name:
+        type: string
+        default: releaselab
+    outputs:
+      verdict:
+        description: Veredito geral.
+        value: ${{ jobs.transicao.outputs.verdict }}
+
+jobs:
+  transicao:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: write
+    outputs:
+      verdict: ${{ steps.releaselab.outputs.verdict }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      # A ferramenta vem do mesmo commit deste workflow.
+      - uses: actions/checkout@v6
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .releaselab/action
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ inputs.node-version }}
+          package-manager-cache: false
+      - name: Instalar os testes
+        working-directory: ${{ inputs.tests-directory }}
+        env:
+          INSTALL: ${{ inputs.install-command }}
+        run: |
+          bash -c "$INSTALL"
+          npx playwright install --with-deps chromium
+      - id: releaselab
+        uses: ./.releaselab/action
+        with:
+          config: ${{ inputs.config }}
+          a: ${{ inputs.a }}
+          b: ${{ inputs.b }}
+          repeat: ${{ inputs.repeat }}
+          artifact-name: ${{ inputs.artifact-name }}

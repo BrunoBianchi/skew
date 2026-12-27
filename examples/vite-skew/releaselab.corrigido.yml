@@ -1,0 +1,20 @@
+# Correção: o deploy mantém os arquivos da versão anterior ao lado dos novos.
+# Resultado esperado: PASS.
+project: painel-vite
+
+versions:
+  A:
+    build: VITE_RELEASE=2.3.0 npx vite build --outDir dist-corrigida-a
+    static: dist-corrigida-a
+  B:
+    build: |
+      VITE_RELEASE=2.3.0 npx vite build --outDir dist-corrigida-b &&
+      VITE_RELEASE=2.4.0 npx vite build --outDir dist-corrigida-b --emptyOutDir false
+    static: dist-corrigida-b
+
+playwright:
+  dir: ..
+
+scenarios:
+  - id: relatorios-durante-deploy
+    test: tests/relatorios.spec.ts

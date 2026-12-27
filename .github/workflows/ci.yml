@@ -1,0 +1,90 @@
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+      - name: Formatação
+        run: test -z "$(gofmt -l . | tee /dev/stderr)"
+      - run: go vet ./...
+      - run: go test -race ./...
+      - run: shellcheck scripts/*.sh examples/estoque/docker-build.sh
+
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: examples/package-lock.json
+      - run: npm ci
+        working-directory: examples
+      - run: npx playwright install --with-deps chromium
+        working-directory: examples
+      - run: go test ./e2e -count=1 -v
+        env:
+          RELEASELAB_E2E: '1'
+
+  # A action precisa reprovar o exemplo quebrado, aqui com imagens Docker.
+  action-docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - run: npm ci && npx playwright install --with-deps chromium
+        working-directory: examples
+      - run: examples/estoque/docker-build.sh
+      - id: releaselab
+        uses: ./
+        continue-on-error: true
+        with:
+          config: examples/estoque/releaselab.docker.yml
+          artifact-name: exemplo-docker
+          comment: 'false'
+      - name: Conferir que a regressão foi detectada
+        env:
+          OUTCOME: ${{ steps.releaselab.outcome }}
+          VERDICT: ${{ steps.releaselab.outputs.verdict }}
+        run: test "$OUTCOME/$VERDICT" = failure/TRANSITION_REGRESSION
+
+  # O caminho que outros repositórios usam, com a versão A baixada do GitHub.
+  workflow-reutilizavel:
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: ./.github/workflows/transition.yml
+    with:
+      config: examples/estoque/releaselab.corrigido.yml
+      tests-directory: examples
+      a: ${{ github.head_ref || github.ref_name }}
+      artifact-name: exemplo-github

@@ -1,0 +1,24 @@
+# A versão 2.4.0 renomeou um campo da API sem aceitar o nome antigo.
+# Resultado esperado: TRANSITION_REGRESSION.
+project: estoque-web
+
+app:
+  start: node server.js
+
+versions:
+  A:
+    path: v1
+  B:
+    path: v2
+
+playwright:
+  dir: ..
+
+probes:
+  totalDePedidos:
+    http: /api/orders/total
+    field: total
+
+scenarios:
+  - id: pedido-durante-deploy
+    test: tests/pedido.spec.ts

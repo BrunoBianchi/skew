@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Project}}: {{label .Verdict}}</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #fbfbfa; --fg: #1c1f23; --muted: #5d646d; --line: #dcdfe3; --panel: #ffffff;
+    --good: #17693a; --bad: #b3261e; --warn: #8a5300; --mark: #fdecea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14171a; --fg: #e6e8ea; --muted: #9aa3ad; --line: #30363d; --panel: #1b1f23;
+      --good: #6cc78e; --bad: #ff8a80; --warn: #e8b15c; --mark: #3a2220;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, sans-serif; }
+  main { max-width: 64rem; margin: 0 auto; padding: 2rem 1rem 4rem; }
+  h1 { font-size: 1.75rem; line-height: 1.2; margin: 0 0 .25rem; }
+  h2 { font-size: 1.25rem; margin: 0; }
+  h3 { font-size: 1rem; margin: 1.5rem 0 .5rem; }
+  p { margin: .5rem 0; max-width: 45rem; }
+  code, pre, .mono { font-family: ui-monospace, "SF Mono", Consolas, monospace; font-size: .875rem; }
+  pre { background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: .75rem; margin: .5rem 0;
+        overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .muted { color: var(--muted); }
+  .PASS { color: var(--good); }
+  .FAIL, .TRANSITION_REGRESSION { color: var(--bad); }
+  .FLAKY, .INCONCLUSIVE { color: var(--warn); }
+  .status { font-weight: 600; }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: .25rem 1rem; margin: 1rem 0 2rem; }
+  dt { color: var(--muted); } dd { margin: 0; overflow-wrap: anywhere; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 1.25rem; margin: 0 0 1.5rem; }
+  section > header { display: flex; flex-wrap: wrap; gap: .25rem 1rem; justify-content: space-between; align-items: baseline; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: .4rem .5rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 600; color: var(--muted); font-size: .875rem; }
+  td.wrap { overflow-wrap: anywhere; }
+  .scroll { overflow-x: auto; }
+  tr.switch td { background: var(--fg); color: var(--bg); font-weight: 600; }
+  tr.anomaly td { background: var(--mark); }
+  details { border-top: 1px solid var(--line); }
+  summary { cursor: pointer; padding: .6rem 0; }
+  summary:focus-visible, a:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+  a { color: inherit; }
+  .shots { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 1rem; margin: 1rem 0; }
+  figure { margin: 0; } figcaption { font-size: .875rem; color: var(--muted); margin-top: .25rem; }
+  img { width: 100%; height: auto; border: 1px solid var(--line); display: block; }
+  ul { padding-left: 1.25rem; }
+</style>
+</head>
+<body>
+<main>
+<h1>{{.Project}}: <span class="{{.Verdict}}">{{label .Verdict}}</span></h1>
+<dl>
+  {{range $name, $v := .Versions}}
+  <dt>Versão {{$name}}</dt>
+  <dd><span class="mono">{{$v.Ref}}</span>{{if $v.ID}} <span class="mono muted">{{short $v.ID}}</span>{{end}}{{if $v.Notice}}<br><span class="muted">{{$v.Notice}}</span>{{end}}</dd>
+  {{end}}
+  <dt>Execução</dt>
+  <dd>{{.StartedAt.Format "2006-01-02 15:04"}} UTC, {{seconds .DurationMs}}</dd>
+</dl>
+
+{{range .Scenarios}}{{$s := .}}
+<section>
+  <header>
+    <h2>{{.ID}}</h2>
+    <span class="status {{.Verdict}}">{{label .Verdict}}</span>
+  </header>
+  <p>{{.Reason}}</p>
+
+  <div class="scroll"><table>
+    <thead><tr><th scope="col">Transição</th><th scope="col">Resultado</th><th scope="col">Execuções</th></tr></thead>
+    <tbody>
+    {{range .Cells}}<tr>
+      <td class="mono">{{.Transition}}</td>
+      <td class="status {{.Status}}">{{label .Status}}</td>
+      <td>{{range $i, $r := .Runs}}{{if $i}}, {{end}}{{label $r.Status}} em {{seconds $r.DurationMs}}{{end}}</td>
+    </tr>{{end}}
+    </tbody>
+  </table></div>
+
+  {{with .Divergence}}
+  <h3>Primeira divergência observada</h3>
+  <p class="muted">Primeiro evento anômalo depois da troca que não aparece nos controles. É uma correlação, não a causa comprovada.</p>
+  <pre>{{offset .Event.OffsetMs}}  {{describe .Event}}</pre>
+  {{if .Event.RequestBody}}<p class="muted">Corpo enviado</p><pre>{{.Event.RequestBody}}</pre>{{end}}
+  {{if .Event.ResponseBody}}<p class="muted">Resposta</p><pre>{{.Event.ResponseBody}}</pre>{{end}}
+  {{end}}
+
+  <h3>Reproduzir</h3>
+  <pre>{{.Reproduce}}</pre>
+
+  <h3>Evidências</h3>
+  {{range $c := .Cells}}{{range .Runs}}
+  <details{{if and (eq $c.Transition "A-B") (ne .Status "PASS")}} open{{end}}>
+    <summary><span class="mono">{{$c.Transition}}</span> nº {{.Index}}: <span class="status {{.Status}}">{{label .Status}}</span></summary>
+    {{range .Warnings}}<p class="INCONCLUSIVE">Aviso: {{.}}</p>{{end}}
+    {{if .Error}}<pre>{{.Error}}</pre>{{end}}
+    {{with images .Evidence}}<div class="shots">{{range .}}
+      <figure><a href="{{.Path}}"><img src="{{.Path}}" alt="{{.Name}} em {{$c.Transition}}" loading="lazy"></a><figcaption>{{.Name}}</figcaption></figure>
+    {{end}}</div>{{end}}
+    {{if .Timeline}}<div class="scroll"><table>
+      <thead><tr><th scope="col">Tempo</th><th scope="col">Versão</th><th scope="col">Evento</th></tr></thead>
+      <tbody>
+      {{range .Timeline}}<tr class="{{if eq .Kind "switch"}}switch{{else if .Anomaly}}anomaly{{end}}">
+        <td class="mono">{{offset .OffsetMs}}</td>
+        <td>{{.Version}}</td>
+        <td class="wrap mono">{{describe .}}{{if .RequestBody}}<br><span class="muted">enviado:</span> {{.RequestBody}}{{end}}{{if .ResponseBody}}<br><span class="muted">resposta:</span> {{.ResponseBody}}{{end}}</td>
+      </tr>{{end}}
+      </tbody>
+    </table></div>{{end}}
+    {{with files .Evidence}}<ul>{{range .}}
+      <li><a href="{{.Path}}">{{.Name}}</a>{{if eq .Kind "trace"}} <span class="muted">abra com <code>npx playwright show-trace {{.Path}}</code></span>{{end}}</li>
+    {{end}}</ul>{{end}}
+  </details>
+  {{end}}{{end}}
+</section>
+{{end}}
+<p class="muted">Gerado por {{.Tool}}. Traces, screenshots e logs não são mascarados: use apenas dados sintéticos.</p>
+</main>
+</body>
+</html>

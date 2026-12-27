@@ -1,0 +1,9 @@
+{
+  "name": "releaselab-examples",
+  "private": true,
+  "description": "Aplicações que quebram durante um deploy, e suas correções.",
+  "devDependencies": {
+    "@playwright/test": "1.63.0",
+    "vite": "8.4.6"
+  }
+}
