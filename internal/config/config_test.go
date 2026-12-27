@@ -86,6 +86,30 @@ func TestProfiles(t *testing.T) {
 	}
 }
 
+func TestPartial(t *testing.T) {
+	two := strings.Replace(minimal, "[{id: s, test: a.spec.ts}]", "[{id: s, test: a.spec.ts}, {id: t, test: b.spec.ts}]", 1)
+	for name, c := range map[string]struct {
+		yaml string
+		o    Overrides
+		want bool
+	}{
+		"tudo":               {two, Overrides{}, false},
+		"perfil completo":    {two, Overrides{Profile: "release"}, false},
+		"perfil rápido":      {two, Overrides{Profile: "quick"}, true},
+		"um cenário de dois": {two, Overrides{Scenario: "s"}, true},
+		"o único cenário":    {minimal, Overrides{Scenario: "s"}, false},
+		"uma só transição":   {minimal, Overrides{Transition: "A-B"}, true},
+	} {
+		cfg, err := load(t, c.yaml, c.o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Partial != c.want {
+			t.Errorf("%s: parcial=%t", name, cfg.Partial)
+		}
+	}
+}
+
 func TestCritical(t *testing.T) {
 	yaml := strings.Replace(minimal, "[{id: s, test: a.spec.ts}]", "[{id: s, test: a.spec.ts}, {id: extra, test: a.spec.ts, critical: false}]", 1)
 	c, err := load(t, yaml, Overrides{})

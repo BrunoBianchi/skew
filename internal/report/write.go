@@ -19,9 +19,10 @@ import (
 // EvidenceDir guarda traces, screenshots e logs dentro da pasta do relatório.
 const EvidenceDir = "evidence"
 
-const marker = "report.json"
+// File é o relatório que as outras partes leem.
+const File = "report.json"
 
-var generated = []string{marker, "report.html", "junit.xml", "summary.md", EvidenceDir}
+var generated = []string{File, "report.html", "junit.xml", "summary.md", EvidenceDir}
 
 // Prepare limpa um relatório anterior. Uma pasta com outro conteúdo não é tocada.
 func Prepare(dir string) error {
@@ -64,7 +65,7 @@ func Write(dir string, r *Report) error {
 		return err
 	}
 	for name, content := range map[string][]byte{
-		marker: raw, "report.html": html, "junit.xml": junit, "summary.md": []byte(Markdown(r)),
+		File: raw, "report.html": html, "junit.xml": junit, "summary.md": []byte(Markdown(r)),
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), content, 0o644); err != nil {
 			return err
@@ -159,6 +160,9 @@ func Markdown(r *Report) string {
 	}
 	if r.Approved && r.Verdict != verdict.Pass {
 		b.WriteString("\nAprovado pela política do projeto: o problema abaixo não bloqueia a entrega.\n")
+	}
+	if r.Partial {
+		b.WriteString("\nExecução parcial: nem todos os cenários e transições rodaram.\n")
 	}
 	b.WriteString("\n| Cenário | A→A | B→B | A→B | Veredito |\n|---|---|---|---|---|\n")
 	for _, s := range r.Scenarios {

@@ -43,6 +43,7 @@ type Config struct {
 	File        string        `yaml:"-"`
 	Dir         string        `yaml:"-"`
 	Profile     string        `yaml:"-"` // perfil escolhido, se houver
+	Partial     bool          `yaml:"-"` // a execução deixa de fora cenários ou transições
 	MaxDuration time.Duration `yaml:"-"` // limite de tempo do perfil
 }
 
@@ -198,10 +199,12 @@ func (c *Config) applyOverrides(o Overrides) error {
 			return fmt.Errorf("cenário %q não existe em %s", o.Scenario, c.File)
 		}
 		// O cenário escolhido é o que a pessoa quer saber se passa.
+		c.Partial = c.Partial || len(c.Scenarios) > 1
 		c.Scenarios = c.Scenarios[i : i+1]
 		c.Scenarios[0].Critical = nil
 	}
 	if o.Transition != "" {
+		c.Partial = true
 		for i := range c.Scenarios {
 			c.Scenarios[i].Transitions = []string{o.Transition}
 		}
@@ -225,6 +228,7 @@ func (c *Config) applyProfile(name string) error {
 		p.MaxDuration = custom.MaxDuration
 	}
 	c.Profile, c.MaxDuration = name, p.MaxDuration
+	c.Partial = p.Transitions != nil && len(p.Transitions) < len(verdict.Transitions)
 	for i := range c.Scenarios {
 		if p.Transitions != nil {
 			c.Scenarios[i].Transitions = slices.Clone(p.Transitions)

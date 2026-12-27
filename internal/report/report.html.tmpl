@@ -63,7 +63,7 @@
   {{with .Context}}{{if or .Branch .PullRequest}}<dt>Mudança</dt>
   <dd>{{with .PullRequest}}pull request nº {{.}}{{end}}{{if and .PullRequest .Branch}}, {{end}}{{with .Branch}}<span class="mono">{{.}}</span>{{end}}{{with .RunURL}}, <a href="{{.}}">execução no CI</a>{{end}}</dd>{{end}}{{end}}
   <dt>Execução</dt>
-  <dd>{{.StartedAt.Format "2006-01-02 15:04"}} UTC, {{seconds .DurationMs}}{{with .Profile}}, perfil {{.}}{{end}}</dd>
+  <dd>{{.StartedAt.Format "2006-01-02 15:04"}} UTC, {{seconds .DurationMs}}{{with .Profile}}, perfil {{.}}{{end}}{{if .Partial}}<br><span class="muted">execução parcial: nem todos os cenários e transições rodaram</span>{{end}}</dd>
   {{if and .Approved (ne .Verdict "PASS")}}<dt>Política</dt>
   <dd>aprovado: o problema encontrado não bloqueia a entrega</dd>{{end}}
 </dl>

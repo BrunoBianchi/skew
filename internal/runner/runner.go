@@ -88,6 +88,7 @@ func Run(ctx context.Context, opt Options) (*report.Report, error) {
 			Tool:          opt.Tool,
 			Project:       opt.Config.Project,
 			Profile:       opt.Config.Profile,
+			Partial:       opt.Config.Partial,
 			Context:       opt.Context,
 			Allow:         opt.Config.Policy.Allow,
 			StartedAt:     time.Now().UTC(),
@@ -283,7 +284,7 @@ func (r *runner) prepare(ctx context.Context, v *launcher.Version) error {
 	}
 	if id != "" && v.Spec.Image != "" {
 		info := r.report.Versions[v.Name]
-		info.ID = id
+		info.ID, info.Pinned = id, v.Pinned
 		r.report.Versions[v.Name] = info
 	}
 	return nil
@@ -682,16 +683,26 @@ func (r *runner) collectLogs(dir string) []report.Evidence {
 // reproduce fixa os commits e as imagens exatas, para que o comando dê o mesmo resultado amanhã.
 func (r *runner) reproduce(s config.Scenario) string {
 	cmd := []string{"releaselab run -c", quote(r.cfg.File), "--scenario", quote(s.ID)}
-	for _, name := range []string{"A", "B"} {
-		v := r.report.Versions[name]
-		switch v.Source {
-		case "git":
-			cmd = append(cmd, "--"+strings.ToLower(name), v.ID)
-		case "image":
-			cmd = append(cmd, "--image-"+strings.ToLower(name), quote(cmp.Or(r.versions[name].Pinned, v.Ref)))
+	o := Pin(r.report.Versions)
+	for _, x := range []struct{ flag, value string }{{"--a", o.RefA}, {"--image-a", o.ImageA}, {"--b", o.RefB}, {"--image-b", o.ImageB}} {
+		if x.value != "" {
+			cmd = append(cmd, x.flag, quote(x.value))
 		}
 	}
 	return strings.Join(cmd, " ")
+}
+
+// Pin escolhe exatamente as versões que um relatório testou. A cópia de trabalho não tem como ser fixada.
+func Pin(versions map[string]report.Version) (o config.Overrides) {
+	for name, x := range map[string]struct{ ref, image *string }{"A": {&o.RefA, &o.ImageA}, "B": {&o.RefB, &o.ImageB}} {
+		switch v := versions[name]; v.Source {
+		case "git":
+			*x.ref = v.ID
+		case "image":
+			*x.image = cmp.Or(v.Pinned, v.Ref)
+		}
+	}
+	return o
 }
 
 func quote(s string) string {

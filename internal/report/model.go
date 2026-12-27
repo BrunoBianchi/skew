@@ -17,6 +17,7 @@ type Report struct {
 	Tool          string             `json:"tool"`
 	Project       string             `json:"project"`
 	Profile       string             `json:"profile,omitempty"`
+	Partial       bool               `json:"partial,omitempty"` // só parte dos cenários ou das transições foi executada
 	Context       Context            `json:"context,omitzero"`
 	StartedAt     time.Time          `json:"startedAt"`
 	DurationMs    int64              `json:"durationMs"`
@@ -68,6 +69,7 @@ type Version struct {
 	Source string `json:"source"`           // git, image, url ou path
 	Ref    string `json:"ref"`              // o que foi pedido
 	ID     string `json:"id,omitempty"`     // SHA do commit ou digest da imagem
+	Pinned string `json:"pinned,omitempty"` // imagem com o digest, para baixar exatamente a mesma
 	Notice string `json:"notice,omitempty"` // como a ref foi resolvida
 }
 

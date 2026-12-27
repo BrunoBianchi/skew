@@ -1,0 +1,50 @@
+# Servidor e PostgreSQL na sua máquina:
+#
+#   export POSTGRES_PASSWORD="$(openssl rand -hex 24)"
+#   docker compose -f deploy/compose.yml up -d
+#   docker compose -f deploy/compose.yml exec api /usr/local/bin/releaselab-api token create --org acme --name ci
+#
+# A API atende só em 127.0.0.1. Para receber resultados do CI, ponha um proxy com HTTPS na frente.
+name: releaselab
+
+services:
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    environment:
+      RELEASELAB_DATABASE_URL: postgres://releaselab@db:5432/releaselab
+      PGPASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD}
+      RELEASELAB_GITHUB_APP_ID: ${RELEASELAB_GITHUB_APP_ID:-}
+      RELEASELAB_GITHUB_APP_KEY: ${RELEASELAB_GITHUB_APP_KEY:-}
+      RELEASELAB_GITHUB_WEBHOOK_SECRET: ${RELEASELAB_GITHUB_WEBHOOK_SECRET:-}
+    ports:
+      - 127.0.0.1:8080:8080
+    volumes:
+      - data:/data
+    depends_on:
+      db:
+        condition: service_healthy
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    restart: unless-stopped
+
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: releaselab
+      POSTGRES_DB: releaselab
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD}
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U releaselab -d releaselab]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+volumes:
+  data:
+  db:
