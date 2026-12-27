@@ -187,7 +187,7 @@ func TestVersionAIsPulledFromGit(t *testing.T) {
 
 // Um teste verde que não exercita a troca não pode aprovar a entrega.
 func TestInconclusive(t *testing.T) {
-	header := "import { test, expect } from '@releaselab/playwright';\n"
+	header := "import { test, expect } from 'releaselab/playwright';\n"
 	for name, c := range map[string]struct{ candidate, spec, reason string }{
 		"sem switchTo": {"v2", header + `test('x', async ({ page, release }) => { await page.goto('/'); });`, "sem chamar release.switchTo"},
 		"sem fixture":  {"v2", `import { test } from '@playwright/test'; test('x', async () => {});`, "não usa a fixture release"},
@@ -195,7 +195,7 @@ func TestInconclusive(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			r, _, code := releaselab(t, repo(t, c.candidate, c.spec))
-			if r == nil || r.Verdict != verdict.Inconclusive || code != 3 {
+			if r == nil || r.Verdict != verdict.Inconclusive || code != verdict.ExitInconclusive {
 				t.Fatalf("código %d, relatório %+v", code, r)
 			}
 			if got := r.Scenarios[0].Cells[0].Runs[0].Error; !strings.Contains(got, c.reason) {
@@ -208,7 +208,7 @@ func TestInconclusive(t *testing.T) {
 		app := repo(t, "", header+`test('x', async ({ page, release }) => { await page.goto('/'); await release.switchTo('B'); });`)
 		os.WriteFile(filepath.Join(app, "server.js"), []byte("process.exit(1)"), 0o644)
 		r, _, code := releaselab(t, app)
-		if r == nil || r.Verdict != verdict.Inconclusive || code != 3 {
+		if r == nil || r.Verdict != verdict.Inconclusive || code != verdict.ExitInconclusive {
 			t.Fatalf("código %d, relatório %+v", code, r)
 		}
 		if got := r.Scenarios[0].Cells[2].Runs[0].Error; !strings.Contains(got, "versão B não ficou pronta") {

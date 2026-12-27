@@ -90,3 +90,20 @@ func TestShellCancel(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+func TestRegistryDigest(t *testing.T) {
+	known := []string{"loja/web@sha256:aa", "ghcr.io/loja/web@sha256:bb", "nginx@sha256:cc", "localhost:5000/web@sha256:dd"}
+	for image, want := range map[string]string{
+		"loja/web:1.9":                     "loja/web@sha256:aa",
+		"docker.io/loja/web":               "loja/web@sha256:aa",
+		"ghcr.io/loja/web:1.9@sha256:bb":   "ghcr.io/loja/web@sha256:bb",
+		"docker.io/library/nginx:alpine":   "nginx@sha256:cc",
+		"localhost:5000/web":               "localhost:5000/web@sha256:dd",
+		"construida-aqui:local":            "",
+		"registro.exemplo.com/loja/web:v1": "",
+	} {
+		if got := registryDigest(image, known); got != want {
+			t.Errorf("%s: %q, esperado %q", image, got, want)
+		}
+	}
+}

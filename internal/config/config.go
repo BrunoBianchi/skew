@@ -33,18 +33,23 @@ type Config struct {
 	Playwright Playwright         `yaml:"playwright"`
 	Scenarios  []Scenario         `yaml:"scenarios"`
 	Repeat     int                `yaml:"repeat"`
+	Profiles   map[string]Profile `yaml:"profiles"`
 	Hooks      Hooks              `yaml:"hooks"`
 	Probes     map[string]Probe   `yaml:"probes"`
 	Policy     Policy             `yaml:"policy"`
 	Privacy    Privacy            `yaml:"privacy"`
 
-	// File e Dir são preenchidos por Load.
-	File string `yaml:"-"`
-	Dir  string `yaml:"-"`
+	// Os campos abaixo são preenchidos por Load.
+	File        string        `yaml:"-"`
+	Dir         string        `yaml:"-"`
+	Profile     string        `yaml:"-"` // perfil escolhido, se houver
+	MaxDuration time.Duration `yaml:"-"` // limite de tempo do perfil
 }
 
 // Version descreve de onde vem e como subir uma versão da aplicação.
 type Version struct {
+	Label string `yaml:"label"`
+
 	Git   string `yaml:"git"`
 	Repo  string `yaml:"repo"`
 	Path  string `yaml:"path"`
@@ -63,11 +68,12 @@ type Version struct {
 	HealthTimeout time.Duration     `yaml:"health_timeout"`
 }
 
-// Playwright localiza os testes existentes do projeto.
+// Playwright localiza os testes existentes do projeto, em Node ou em Python.
 type Playwright struct {
 	Dir     string        `yaml:"dir"`
 	Config  string        `yaml:"config"`
 	Project string        `yaml:"project"`
+	Python  string        `yaml:"python"`
 	Timeout time.Duration `yaml:"timeout"`
 }
 
@@ -78,6 +84,22 @@ type Scenario struct {
 	Grep        string   `yaml:"grep"`
 	Transitions []string `yaml:"transitions"`
 	Repeat      int      `yaml:"repeat"`
+	Critical    *bool    `yaml:"critical"`
+}
+
+// Required diz se o cenário pode reprovar a entrega. É o padrão.
+func (s Scenario) Required() bool { return s.Critical == nil || *s.Critical }
+
+// Profile ajusta o tamanho da execução ao momento: rápida antes do push, completa antes da release.
+type Profile struct {
+	Transitions []string      `yaml:"transitions"`
+	Repeat      int           `yaml:"repeat"`
+	MaxDuration time.Duration `yaml:"max_duration"`
+}
+
+var builtinProfiles = map[string]Profile{
+	"quick":   {Transitions: []string{verdict.Transition}, MaxDuration: 3 * time.Minute},
+	"release": {Transitions: verdict.Transitions, MaxDuration: 15 * time.Minute},
 }
 
 // Hooks são comandos de shell executados na pasta do releaselab.yml.
@@ -99,16 +121,18 @@ type Policy struct {
 	Allow []string `yaml:"allow"`
 }
 
-// Privacy controla o que o proxy grava.
+// Privacy controla o que o proxy grava e o que sai da máquina.
 type Privacy struct {
 	RedactKeys    []string `yaml:"redact_keys"`
 	CaptureBodies *bool    `yaml:"capture_bodies"`
+	SendEvidence  bool     `yaml:"send_evidence"`
 }
 
 // Overrides são os valores vindos da linha de comando.
 type Overrides struct {
 	RefA, RefB     string
 	ImageA, ImageB string
+	Profile        string
 	Scenario       string
 	Transition     string
 	Repeat         int
@@ -157,6 +181,11 @@ func (c *Config) applyOverrides(o Overrides) error {
 		v.Git, v.Image, v.URL = x.ref, x.image, ""
 		c.Versions[x.name] = v
 	}
+	if o.Profile != "" {
+		if err := c.applyProfile(o.Profile); err != nil {
+			return err
+		}
+	}
 	if o.Repeat != 0 {
 		c.Repeat = o.Repeat
 		for i := range c.Scenarios {
@@ -168,11 +197,40 @@ func (c *Config) applyOverrides(o Overrides) error {
 		if i < 0 {
 			return fmt.Errorf("cenário %q não existe em %s", o.Scenario, c.File)
 		}
+		// O cenário escolhido é o que a pessoa quer saber se passa.
 		c.Scenarios = c.Scenarios[i : i+1]
+		c.Scenarios[0].Critical = nil
 	}
 	if o.Transition != "" {
 		for i := range c.Scenarios {
 			c.Scenarios[i].Transitions = []string{o.Transition}
+		}
+	}
+	return nil
+}
+
+func (c *Config) applyProfile(name string) error {
+	p, builtin := builtinProfiles[name]
+	custom, ok := c.Profiles[name]
+	if !ok && !builtin {
+		return fmt.Errorf("perfil %q não existe em %s", name, c.File)
+	}
+	if custom.Transitions != nil {
+		p.Transitions = custom.Transitions
+	}
+	if custom.Repeat != 0 {
+		p.Repeat = custom.Repeat
+	}
+	if custom.MaxDuration != 0 {
+		p.MaxDuration = custom.MaxDuration
+	}
+	c.Profile, c.MaxDuration = name, p.MaxDuration
+	for i := range c.Scenarios {
+		if p.Transitions != nil {
+			c.Scenarios[i].Transitions = slices.Clone(p.Transitions)
+		}
+		if p.Repeat != 0 {
+			c.Scenarios[i].Repeat = p.Repeat
 		}
 	}
 	return nil
@@ -264,6 +322,9 @@ func (c *Config) validate() error {
 	if c.Project == "" {
 		bad("project é obrigatório")
 	}
+	if c.App.Label != "" {
+		bad("app não aceita label: cada versão tem o seu nome")
+	}
 	if u, err := url.Parse(c.Origin); err != nil || u.Scheme != "http" || u.Hostname() == "" || (u.Path != "" && u.Path != "/") {
 		bad("origin deve ser um endereço http:// sem caminho, como http://localhost:8080")
 	}
@@ -282,6 +343,22 @@ func (c *Config) validate() error {
 	}
 	if len(c.Scenarios) == 0 {
 		bad("declare pelo menos um cenário em scenarios")
+	}
+	if len(c.Scenarios) > 0 && !slices.ContainsFunc(c.Scenarios, Scenario.Required) {
+		bad("pelo menos um cenário precisa ser critical, senão nada reprova a entrega")
+	}
+	for name, p := range c.Profiles {
+		if !idPattern.MatchString(name) {
+			bad("perfil %q: use letras, números, ponto, hífen ou sublinhado", name)
+		}
+		if p.Repeat < 0 || p.MaxDuration < 0 {
+			bad("perfil %s: repeat e max_duration não podem ser negativos", name)
+		}
+		for _, t := range p.Transitions {
+			if !slices.Contains(verdict.Transitions, t) {
+				bad("perfil %s: transição %q não é suportada (use A-A, B-B ou A-B)", name, t)
+			}
+		}
 	}
 	seen := map[string]bool{}
 	for i, s := range c.Scenarios {

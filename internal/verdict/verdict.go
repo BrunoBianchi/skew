@@ -86,25 +86,3 @@ func Overall(all []Status) Status {
 	}
 	return Inconclusive
 }
-
-// ExitCode traduz os vereditos em código de saída, ignorando os permitidos pela política.
-func ExitCode(all []Status, allow []string) int {
-	allowed := map[Status]bool{Pass: true}
-	for _, a := range allow {
-		allowed[Status(a)] = true
-	}
-	code := 0
-	for _, s := range all {
-		if allowed[s] {
-			continue
-		}
-		if s != Inconclusive {
-			return 1
-		}
-		code = 3
-	}
-	if len(all) == 0 {
-		return 3
-	}
-	return code
-}

@@ -13,17 +13,14 @@ import (
 	"runtime/debug"
 	"syscall"
 
+	"github.com/BrunoBianchi/skew/internal/ci"
 	"github.com/BrunoBianchi/skew/internal/config"
 	"github.com/BrunoBianchi/skew/internal/report"
 	"github.com/BrunoBianchi/skew/internal/runner"
 	"github.com/BrunoBianchi/skew/internal/verdict"
+	"github.com/BrunoBianchi/skew/internal/version"
 	"github.com/BrunoBianchi/skew/sdk"
 )
-
-const exitUsage = 2
-
-// version é definida no build de release.
-var version = ""
 
 const usage = `releaselab testa se quem está usando a aplicação sobrevive ao próximo deploy.
 
@@ -31,10 +28,11 @@ Uso:
   releaselab run       executa os cenários do releaselab.yml
   releaselab validate  confere a configuração sem executar nada
   releaselab init      cria releaselab.yml, um teste de exemplo e o workflow do GitHub
-  releaselab sdk       instala a fixture no projeto de testes, para o editor reconhecer os tipos
+  releaselab sdk       instala a fixture no projeto de testes em Node, para o editor reconhecer os tipos
   releaselab version   mostra a versão
 
-Códigos de saída: 0 aprovado, 1 reprovado, 2 erro de uso ou de ambiente, 3 inconclusivo.
+Códigos de saída: 0 aprovado, 1 reprovado, 2 inconclusivo ou erro de configuração e ambiente,
+3 falha interna do ReleaseLab. Só o 0 libera a entrega.
 Use "releaselab <comando> -h" para ver as opções.
 `
 
@@ -45,15 +43,21 @@ func main() {
 	os.Exit(code)
 }
 
-func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int) {
+	defer func() {
+		if p := recover(); p != nil {
+			fmt.Fprintf(stderr, "falha interna: %v\n%s", p, debug.Stack())
+			code = verdict.ExitInternal
+		}
+	}()
 	if len(args) == 0 {
 		fmt.Fprint(stderr, usage)
-		return exitUsage
+		return verdict.ExitInconclusive
 	}
 	commands := map[string]func(context.Context, []string, io.Writer, io.Writer) (int, error){
 		"run": cmdRun, "validate": cmdValidate, "init": cmdInit, "sdk": cmdSDK,
 		"version": func(_ context.Context, _ []string, out, _ io.Writer) (int, error) {
-			fmt.Fprintln(out, toolName())
+			fmt.Fprintln(out, version.Name("releaselab"))
 			return 0, nil
 		},
 	}
@@ -65,7 +69,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	cmd, ok := commands[args[0]]
 	if !ok {
 		fmt.Fprintf(stderr, "comando desconhecido: %s\n\n%s", args[0], usage)
-		return exitUsage
+		return verdict.ExitInconclusive
 	}
 	code, err := cmd(ctx, args[1:], stdout, stderr)
 	if errors.Is(err, flag.ErrHelp) {
@@ -73,7 +77,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "erro: %v\n", err)
-		return exitUsage
+		if internal := new(runner.InternalError); errors.As(err, &internal) {
+			return verdict.ExitInternal
+		}
+		return verdict.ExitInconclusive
 	}
 	return code
 }
@@ -99,7 +106,8 @@ func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer) (int, 
 	var o config.Overrides
 	file := f.String("c", "releaselab.yml", "arquivo de configuração")
 	out := f.String("out", "", "pasta do relatório (padrão: .releaselab/report ao lado da configuração)")
-	f.StringVar(&o.RefA, "a", "", "ref git da versão A: branch, tag, SHA, auto, base ou latest-release")
+	f.StringVar(&o.Profile, "profile", "", "perfil: quick, release ou um declarado em profiles")
+	f.StringVar(&o.RefA, "a", "", "ref git da versão A: branch, tag, SHA, auto, deployed, latest-release ou base")
 	f.StringVar(&o.RefB, "b", "", "ref git da versão B; sem ela, vale o que estiver na configuração")
 	f.StringVar(&o.ImageA, "image-a", "", "imagem Docker da versão A")
 	f.StringVar(&o.ImageB, "image-b", "", "imagem Docker da versão B")
@@ -109,54 +117,60 @@ func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer) (int, 
 	if err := parse(f, args); err != nil {
 		return 0, err
 	}
-	rep, dir, allow, err := execute(ctx, *file, *out, o, stdout)
+	rep, dir, err := execute(ctx, *file, *out, o, stdout)
 	if err != nil {
-		writeGitHub("## ReleaseLab: não foi possível testar\n\nVeja o log da etapa.\n", "ERROR", dir)
+		writeGitHub("## ReleaseLab: não foi possível testar\n\nVeja o log da etapa.\n", "ERROR", false, dir)
 		return 0, err
 	}
-	writeGitHub(report.Markdown(rep), string(rep.Verdict), dir)
+	writeGitHub(report.Markdown(rep), string(rep.Verdict), rep.Approved, dir)
 	fmt.Fprintf(stdout, "\nrelatório: %s\n", filepath.Join(dir, "report.html"))
-	var all []verdict.Status
-	for _, s := range rep.Scenarios {
-		all = append(all, s.Verdict)
-	}
-	return verdict.ExitCode(all, allow), nil
+	return rep.Conclude(), nil
 }
 
-func execute(ctx context.Context, file, out string, o config.Overrides, stdout io.Writer) (*report.Report, string, []string, error) {
+// execute roda os cenários e grava o relatório. A pasta volta preenchida mesmo com erro, se já existir.
+func execute(ctx context.Context, file, out string, o config.Overrides, log io.Writer) (*report.Report, string, error) {
 	cfg, err := config.Load(file, o)
 	if err != nil {
-		return nil, "", nil, err
+		return nil, "", err
 	}
 	if out == "" {
-		state := filepath.Join(cfg.Dir, ".releaselab")
-		if err := os.MkdirAll(state, 0o755); err != nil {
-			return nil, "", nil, err
+		if out, err = stateDir(cfg.Dir, "report"); err != nil {
+			return nil, "", &runner.InternalError{Err: err}
 		}
-		if err := os.WriteFile(filepath.Join(state, ".gitignore"), []byte("*\n"), 0o644); err != nil {
-			return nil, "", nil, err
-		}
-		out = filepath.Join(state, "report")
 	}
 	dir, err := filepath.Abs(out)
 	if err != nil {
-		return nil, "", nil, err
+		return nil, "", err
 	}
 	if err := report.Prepare(dir); err != nil {
-		return nil, "", nil, err
+		return nil, "", err
 	}
-	rep, err := runner.Run(ctx, runner.Options{Config: cfg, OutDir: dir, Log: stdout, Tool: toolName()})
+	rep, err := runner.Run(ctx, runner.Options{
+		Config: cfg, OutDir: dir, Log: log, Tool: version.Name("releaselab"), Context: ci.Context(),
+	})
 	if err != nil {
-		return nil, dir, nil, err
+		return nil, dir, err
 	}
-	return rep, dir, cfg.Policy.Allow, report.Write(dir, rep)
+	if err := report.Write(dir, rep); err != nil {
+		return nil, dir, &runner.InternalError{Err: err}
+	}
+	return rep, dir, nil
+}
+
+// stateDir devolve uma pasta dentro de .releaselab, que o git ignora sozinho.
+func stateDir(root, name string) (string, error) {
+	state := filepath.Join(root, ".releaselab")
+	if err := os.MkdirAll(state, 0o755); err != nil {
+		return "", err
+	}
+	return filepath.Join(state, name), os.WriteFile(filepath.Join(state, ".gitignore"), []byte("*\n"), 0o644)
 }
 
 // writeGitHub publica o resumo e as saídas quando roda no GitHub Actions.
-func writeGitHub(summary, status, dir string) {
+func writeGitHub(summary, status string, approved bool, dir string) {
 	for _, x := range []struct{ env, text string }{
 		{"GITHUB_STEP_SUMMARY", summary},
-		{"GITHUB_OUTPUT", "verdict=" + status + "\nreport=" + dir + "\n"},
+		{"GITHUB_OUTPUT", fmt.Sprintf("verdict=%s\napproved=%t\nreport=%s\n", status, approved, dir)},
 	} {
 		path := os.Getenv(x.env)
 		if path == "" {
@@ -189,21 +203,13 @@ func cmdSDK(_ context.Context, args []string, stdout, stderr io.Writer) (int, er
 	if err := parse(f, args); err != nil {
 		return 0, err
 	}
-	target, err := sdk.Install(*dir)
+	if _, err := os.Stat(filepath.Join(*dir, "package.json")); err != nil {
+		return 0, fmt.Errorf("não há package.json em %s; em Python, instale o pacote releaselab com o pip", *dir)
+	}
+	target, err := sdk.InstallNode(*dir)
 	if err != nil {
 		return 0, err
 	}
 	fmt.Fprintf(stdout, "fixture instalada em %s\n", target)
 	return 0, nil
-}
-
-func toolName() string {
-	v := version
-	if v == "" {
-		v = "dev"
-		if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
-			v = info.Main.Version
-		}
-	}
-	return "releaselab " + v
 }

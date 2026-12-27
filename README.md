@@ -56,7 +56,7 @@ scenarios:
 **3. Marque o momento do deploy** em um teste Playwright, novo ou existente:
 
 ```ts
-import { test, expect } from '@releaselab/playwright';
+import { test, expect } from 'releaselab/playwright';
 
 test('pedido durante o deploy', async ({ page, release }) => {
   await page.goto('/pedidos/novo');

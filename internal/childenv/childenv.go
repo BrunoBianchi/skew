@@ -1,4 +1,4 @@
-// Package childenv monta o ambiente dos processos filhos sem credenciais do CI.
+// Package childenv monta o ambiente dos processos filhos sem as credenciais do CI e do próprio ReleaseLab.
 package childenv
 
 import (
@@ -12,6 +12,9 @@ var stripped = map[string]bool{
 	"GITHUB_TOKEN": true, "GH_TOKEN": true, "RELEASELAB_GITHUB_TOKEN": true,
 	"ACTIONS_RUNTIME_TOKEN": true, "ACTIONS_ID_TOKEN_REQUEST_TOKEN": true,
 	"ACTIONS_ID_TOKEN_REQUEST_URL": true,
+	"RELEASELAB_SERVER_TOKEN":      true, "RELEASELAB_DATABASE_URL": true,
+	"RELEASELAB_GITHUB_APP_KEY": true, "RELEASELAB_GITHUB_WEBHOOK_SECRET": true,
+	"ANTHROPIC_API_KEY": true, "ANTHROPIC_AUTH_TOKEN": true,
 }
 
 // Build devolve o ambiente atual, sem tokens, acrescido de extra.

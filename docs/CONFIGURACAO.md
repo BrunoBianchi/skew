@@ -140,7 +140,7 @@ A máscara vale para a linha do tempo. Trace, screenshots e logs gravam o que a 
 ## A fixture `release`
 
 ```ts
-import { test, expect } from '@releaselab/playwright';
+import { test, expect } from 'releaselab/playwright';
 ```
 
 O pacote é instalado pelo `releaselab run`. Para o editor reconhecer os tipos antes disso, rode
@@ -156,7 +156,7 @@ Com fixtures próprias, combine as duas:
 
 ```ts
 import { mergeTests } from '@playwright/test';
-import { test as release } from '@releaselab/playwright';
+import { test as release } from 'releaselab/playwright';
 import { test as minha } from './fixtures';
 
 export const test = mergeTests(minha, release);

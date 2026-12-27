@@ -1,0 +1,21 @@
+# Sem SECRET_KEY, cada deploy derruba a sessão de quem está com a página aberta, mesmo sem mudar o código.
+# Resultado esperado: TRANSITION_REGRESSION.
+project: agenda
+
+app:
+  start: python3 app.py
+
+versions:
+  A:
+    env: { VERSAO: 1.8.0 }
+  B:
+    env: { VERSAO: 1.9.0 }
+
+probes:
+  totalDeConsultas:
+    http: /consultas/total
+    field: total
+
+scenarios:
+  - id: consulta-durante-deploy
+    test: tests/test_consulta.py

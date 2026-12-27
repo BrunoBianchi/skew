@@ -108,8 +108,14 @@ var page = template.Must(template.New("report.html.tmpl").Funcs(template.FuncMap
 	"offset":   func(ms int64) string { return fmt.Sprintf("%.2fs", float64(ms)/1000) },
 	"seconds":  func(ms int64) string { return fmt.Sprintf("%.1fs", float64(ms)/1000) },
 	"short":    shortID,
-	"images":   func(ev []Evidence) []Evidence { return filter(ev, true) },
-	"files":    func(ev []Evidence) []Evidence { return filter(ev, false) },
+	"playwright": func(test string) string {
+		if file, _, _ := strings.Cut(test, "::"); strings.HasSuffix(file, ".py") {
+			return "playwright"
+		}
+		return "npx playwright"
+	},
+	"images": func(ev []Evidence) []Evidence { return filter(ev, true) },
+	"files":  func(ev []Evidence) []Evidence { return filter(ev, false) },
 }).ParseFS(assets, "report.html.tmpl"))
 
 func filter(ev []Evidence, images bool) (out []Evidence) {
@@ -136,19 +142,23 @@ func HTML(r *Report) ([]byte, error) {
 	return []byte(b.String()), err
 }
 
-// Markdown gera o resumo usado no GitHub.
+// Markdown gera o resumo usado no GitHub. Corpos de requisição ficam de fora: no pull request, quem lê o
+// repositório lê o resumo.
 func Markdown(r *Report) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "## ReleaseLab: %s\n\n", labels[r.Verdict])
 	fmt.Fprintf(&b, "**Projeto:** %s  \n", cell(r.Project))
 	for _, name := range []string{"A", "B"} {
 		if v, ok := r.Versions[name]; ok {
-			fmt.Fprintf(&b, "**Versão %s:** %s", name, cell(v.Ref))
+			fmt.Fprintf(&b, "**Versão %s:** %s", name, cell(v.Label))
 			if v.ID != "" {
 				fmt.Fprintf(&b, " (`%s`)", shortID(v.ID))
 			}
 			b.WriteString("  \n")
 		}
+	}
+	if r.Approved && r.Verdict != verdict.Pass {
+		b.WriteString("\nAprovado pela política do projeto: o problema abaixo não bloqueia a entrega.\n")
 	}
 	b.WriteString("\n| Cenário | A→A | B→B | A→B | Veredito |\n|---|---|---|---|---|\n")
 	for _, s := range r.Scenarios {
@@ -163,7 +173,11 @@ func Markdown(r *Report) string {
 			}
 			fmt.Fprintf(&b, " %s |", cells[t])
 		}
-		fmt.Fprintf(&b, " **%s** |\n", labels[s.Verdict])
+		note := ""
+		if !s.Critical {
+			note = " (não bloqueia)"
+		}
+		fmt.Fprintf(&b, " **%s**%s |\n", labels[s.Verdict], note)
 	}
 	for _, s := range r.Scenarios {
 		var notes []string
@@ -187,9 +201,6 @@ func Markdown(r *Report) string {
 		if d := s.Divergence; d != nil {
 			fmt.Fprintf(&b, "\n**Primeira divergência observada** (%s depois do início; correlação, não causa comprovada):\n\n%s",
 				fmt.Sprintf("%.2fs", float64(d.Event.OffsetMs)/1000), fence(Describe(d.Event)))
-			if d.Event.ResponseBody != "" {
-				b.WriteString("\nResposta:\n\n" + fence(d.Event.ResponseBody))
-			}
 		}
 		if s.Verdict != verdict.Pass {
 			if msg := firstError(s); msg != "" {

@@ -1,4 +1,4 @@
-import { test, expect } from '@releaselab/playwright';
+import { test, expect } from 'releaselab/playwright';
 
 test('a jornada continua depois de um deploy', async ({ page, release }) => {
   // Antes do deploy: abra a aplicação e comece uma tarefa real.

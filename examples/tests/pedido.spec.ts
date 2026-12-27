@@ -1,4 +1,4 @@
-import { test, expect } from '@releaselab/playwright';
+import { test, expect } from 'releaselab/playwright';
 
 test('pedido começa antes do deploy e termina depois', async ({ page, release }) => {
   await page.goto('/');

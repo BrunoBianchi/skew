@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/BrunoBianchi/skew/internal/control"
@@ -28,12 +29,29 @@ func TestClassify(t *testing.T) {
 		"B não subiu":                   {fail, control.State{Begins: 1, SwitchError: "x"}, true, verdict.Inconclusive},
 		"B não subiu e teste engoliu":   {pass, control.State{Begins: 1, SwitchError: "x"}, true, verdict.Inconclusive},
 	} {
-		got, msg := classify(&c.res, c.st, c.transition, "")
+		got, msg := classify(observed{res: &c.res, state: c.st, transition: c.transition, requests: 1}, "")
 		if got != c.want {
 			t.Errorf("%s: %s (%s), esperado %s", name, got, msg, c.want)
 		}
 		if got == verdict.Inconclusive && msg == "" {
 			t.Errorf("%s: inconclusivo sem explicação", name)
+		}
+	}
+}
+
+// Um teste verde contra outro endereço não testou nada.
+func TestClassifyRequiresTrafficThroughTheProxy(t *testing.T) {
+	got, msg := classify(observed{res: &playwright.Result{Ran: 1}, state: control.State{Begins: 1, Switched: true}, transition: true}, "")
+	if got != verdict.Inconclusive || !strings.Contains(msg, "caminhos relativos") {
+		t.Errorf("%s: %s", got, msg)
+	}
+}
+
+func TestMessagesFollowTheTestLanguage(t *testing.T) {
+	for python, want := range map[bool]string{false: "release.switchTo('B')", true: `release.switch_to("B")`} {
+		_, msg := classify(observed{res: &playwright.Result{Ran: 1}, state: control.State{Begins: 1}, requests: 1, python: python}, "")
+		if !strings.Contains(msg, want) {
+			t.Errorf("python=%v: %s", python, msg)
 		}
 	}
 }

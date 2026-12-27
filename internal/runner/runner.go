@@ -3,6 +3,7 @@ package runner
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -31,7 +32,6 @@ import (
 	"github.com/BrunoBianchi/skew/internal/sanitize"
 	"github.com/BrunoBianchi/skew/internal/timeline"
 	"github.com/BrunoBianchi/skew/internal/verdict"
-	"github.com/BrunoBianchi/skew/sdk"
 )
 
 const (
@@ -41,17 +41,24 @@ const (
 
 // Options são os parâmetros de uma execução.
 type Options struct {
-	Config *config.Config
-	OutDir string
-	Log    io.Writer // progresso para a pessoa
-	Tool   string
+	Config  *config.Config
+	OutDir  string
+	Log     io.Writer // progresso para a pessoa
+	Tool    string
+	Context report.Context // o que está em teste, quando quem chama sabe
 }
+
+// InternalError é uma falha do próprio ReleaseLab, não da configuração nem da aplicação.
+type InternalError struct{ Err error }
+
+func (e *InternalError) Error() string { return "falha interna: " + e.Err.Error() }
+func (e *InternalError) Unwrap() error { return e.Err }
 
 type runner struct {
 	Options
 	cfg      *config.Config
 	tmp      string
-	pwDir    string
+	tests    *playwright.Project
 	san      *sanitize.Sanitizer
 	versions map[string]*launcher.Version
 	report   *report.Report
@@ -62,20 +69,27 @@ type runner struct {
 func Run(ctx context.Context, opt Options) (*report.Report, error) {
 	tmp, err := os.MkdirTemp("", "releaselab-")
 	if err != nil {
-		return nil, err
+		return nil, &InternalError{err}
 	}
 	defer os.RemoveAll(tmp)
+	pw := opt.Config.Playwright
 	r := &runner{
-		Options:  opt,
-		cfg:      opt.Config,
-		tmp:      tmp,
-		pwDir:    filepath.Join(opt.Config.Dir, opt.Config.Playwright.Dir),
+		Options: opt,
+		cfg:     opt.Config,
+		tmp:     tmp,
+		tests: &playwright.Project{
+			Dir: filepath.Join(opt.Config.Dir, pw.Dir), Root: opt.Config.Dir, Temp: tmp,
+			Config: pw.Config, Name: pw.Project, Python: pw.Python,
+		},
 		san:      sanitize.New(opt.Config.Privacy.RedactKeys),
 		versions: map[string]*launcher.Version{},
 		report: &report.Report{
 			SchemaVersion: report.SchemaVersion,
 			Tool:          opt.Tool,
 			Project:       opt.Config.Project,
+			Profile:       opt.Config.Profile,
+			Context:       opt.Context,
+			Allow:         opt.Config.Policy.Allow,
 			StartedAt:     time.Now().UTC(),
 			Versions:      map[string]report.Version{},
 		},
@@ -84,27 +98,19 @@ func Run(ctx context.Context, opt Options) (*report.Report, error) {
 		return nil, err
 	}
 	r.report.DurationMs = time.Since(r.report.StartedAt).Milliseconds()
-	var all []verdict.Status
-	for _, s := range r.report.Scenarios {
-		all = append(all, s.Verdict)
-	}
-	r.report.Verdict = verdict.Overall(all)
+	r.report.Conclude()
 	return r.report, nil
 }
 
 func (r *runner) logf(format string, args ...any) { fmt.Fprintf(r.Log, format+"\n", args...) }
 
 func (r *runner) run(ctx context.Context) error {
-	if err := playwright.Check(ctx, r.pwDir); err != nil {
-		return err
-	}
-	if _, err := sdk.Install(r.pwDir); err != nil {
-		return err
-	}
+	var tests []string
 	for _, s := range r.cfg.Scenarios {
-		if _, err := os.Stat(filepath.Join(r.pwDir, s.Test)); err != nil {
-			return fmt.Errorf("cenário %s: %w", s.ID, err)
-		}
+		tests = append(tests, s.Test)
+	}
+	if err := r.tests.Prepare(ctx, tests); err != nil {
+		return err
 	}
 	for _, name := range []string{"A", "B"} {
 		if !r.needs(name) {
@@ -139,6 +145,13 @@ func (r *runner) run(ctx context.Context) error {
 			}
 		}
 	}
+	// O limite do perfil vale para os testes: baixar e compilar depende da rede e do cache.
+	if limit := r.cfg.MaxDuration; limit > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeoutCause(ctx, limit,
+			fmt.Errorf("a execução passou do limite de %s do perfil %s (max_duration)", limit, r.cfg.Profile))
+		defer cancel()
+	}
 	for _, s := range r.cfg.Scenarios {
 		res, err := r.scenario(ctx, s)
 		if err != nil {
@@ -170,12 +183,12 @@ func (r *runner) fetch(ctx context.Context, name string) (cleanup func(), err er
 
 	switch {
 	case spec.Image != "":
-		info = report.Version{Source: "image", Ref: spec.Image}
+		info = report.Version{Source: "image", Ref: spec.Image, Label: spec.Image}
 	case spec.URL != "":
-		info = report.Version{Source: "url", Ref: spec.URL}
+		info = report.Version{Source: "url", Ref: spec.URL, Label: spec.URL}
 	case spec.Git == "":
 		v.Dir = filepath.Join(r.cfg.Dir, spec.Path)
-		info = report.Version{Source: "path", Ref: cmpOr(spec.Path, ".")}
+		info = r.local(ctx, name, v.Dir, spec.Path)
 	default:
 		src, rel, err := r.source(ctx, name, spec)
 		if err != nil {
@@ -187,20 +200,58 @@ func (r *runner) fetch(ctx context.Context, name string) (cleanup func(), err er
 		}
 		cleanup = func() { co.Remove(context.WithoutCancel(ctx)) }
 		v.Dir = filepath.Join(co.Root, rel)
-		info = report.Version{Source: "git", Ref: spec.Git, ID: co.SHA, Notice: co.Notice}
+		info = report.Version{Source: "git", Ref: spec.Git, Label: cmp.Or(co.Label, shortID(co.SHA)), ID: co.SHA, Notice: co.Notice}
 		if spec.Repo != "" {
 			info.Ref = spec.Repo + "@" + spec.Git
 		}
+		if name == "B" {
+			r.describe(src.Slug(), co.Label, co.SHA)
+		}
 	}
-	label := info.Ref
-	if info.ID != "" {
-		label += " (" + shortID(info.ID) + ")"
+	if spec.Label != "" {
+		if info.Label, err = childenv.Expand(spec.Label, nil); err != nil {
+			return cleanup, err
+		}
+	}
+	label := info.Label
+	if id := shortID(info.ID); id != "" && id != label {
+		label += " (" + id + ")"
 	}
 	r.logf("versão %s: %s", name, label)
 	if info.Notice != "" {
 		r.logf("          %s", info.Notice)
 	}
 	return cleanup, nil
+}
+
+// local identifica uma versão que está em uma pasta. Se as duas estão, o commit não as distingue.
+func (r *runner) local(ctx context.Context, name, dir, path string) report.Version {
+	info := report.Version{Source: "path", Ref: cmp.Or(path, "."), Label: "cópia de trabalho"}
+	isLocal := func(v config.Version) bool { return v.Git == "" && v.Image == "" && v.URL == "" }
+	if isLocal(r.cfg.Versions["A"]) && isLocal(r.cfg.Versions["B"]) {
+		info.Label = cmp.Or(path, info.Label)
+		return info
+	}
+	branch, sha := gitsource.Describe(ctx, dir)
+	if sha != "" {
+		info.ID, info.Label = sha, cmp.Or(branch, info.Label)
+	}
+	if name == "B" {
+		slug := ""
+		if src, err := gitsource.Local(ctx, dir); err == nil {
+			slug = src.Slug()
+		}
+		r.describe(slug, branch, sha)
+	}
+	return info
+}
+
+// describe completa o contexto com o que se sabe da candidata, sem passar por cima do que o CI informou.
+func (r *runner) describe(repo, branch, commit string) {
+	c := &r.report.Context
+	c.Repository = cmp.Or(c.Repository, repo)
+	c.Branch = cmp.Or(c.Branch, branch)
+	c.Commit = cmp.Or(c.Commit, commit)
 }
 
 // source localiza o repositório e a pasta da aplicação dentro dele. No repositório local, path é
@@ -239,7 +290,7 @@ func (r *runner) prepare(ctx context.Context, v *launcher.Version) error {
 }
 
 func (r *runner) scenario(ctx context.Context, s config.Scenario) (report.Scenario, error) {
-	res := report.Scenario{ID: s.ID, Test: s.Test, Reproduce: r.reproduce(s)}
+	res := report.Scenario{ID: s.ID, Test: s.Test, Critical: s.Required(), Reproduce: r.reproduce(s)}
 	cells := map[string]verdict.Status{}
 	r.logf("\ncenário %s", s.ID)
 	for _, t := range verdict.Transitions {
@@ -250,7 +301,7 @@ func (r *runner) scenario(ctx context.Context, s config.Scenario) (report.Scenar
 		var statuses []verdict.Status
 		for i := 1; i <= s.Repeat; i++ {
 			run := r.once(ctx, s, t, i)
-			if ctx.Err() != nil {
+			if errors.Is(ctx.Err(), context.Canceled) {
 				return res, errors.New("execução interrompida")
 			}
 			cell.Runs = append(cell.Runs, run)
@@ -302,8 +353,14 @@ func (r *runner) once(ctx context.Context, s config.Scenario, transition string,
 	run = report.Run{Index: index, Status: verdict.Inconclusive, Timeline: []timeline.Event{}, Evidence: []report.Evidence{}}
 	defer func() { run.DurationMs = time.Since(started).Milliseconds() }()
 	fail := func(err error) report.Run {
+		if ctx.Err() != nil {
+			err = context.Cause(ctx)
+		}
 		run.Error = r.san.Text(err.Error())
 		return run
+	}
+	if ctx.Err() != nil {
+		return fail(nil)
 	}
 
 	from, to, _ := strings.Cut(transition, "-")
@@ -390,11 +447,8 @@ func (r *runner) once(ctx context.Context, s config.Scenario, transition string,
 
 	testCtx, cancel := context.WithTimeout(ctx, r.cfg.Playwright.Timeout)
 	defer cancel()
-	res, err := playwright.Run(testCtx, playwright.Request{
-		Dir:       r.pwDir,
-		Config:    r.cfg.Playwright.Config,
-		Project:   r.cfg.Playwright.Project,
-		Test:      filepath.Join(r.pwDir, s.Test),
+	res, err := r.tests.Run(testCtx, playwright.Request{
+		Test:      s.Test,
 		Grep:      s.Grep,
 		OutputDir: dir,
 		Log:       logs.open("playwright.log"),
@@ -410,7 +464,10 @@ func (r *runner) once(ctx context.Context, s config.Scenario, transition string,
 	}
 	run.Evidence = append(run.Evidence, r.attachments(res.Attachments)...)
 	run.Error = r.san.Text(res.Error)
-	run.Status, run.Error = classify(res, ctl.State(), from != to, run.Error)
+	run.Status, run.Error = classify(observed{
+		res: res, state: ctl.State(), transition: from != to,
+		requests: count(run.Timeline, timeline.KindRequest), python: playwright.IsPython(s.Test),
+	}, run.Error)
 	if run.Status == verdict.Pass {
 		run.Warnings = warnings(run.Timeline, from != to, to)
 	}
@@ -437,28 +494,54 @@ func (r *runner) testEnv(vars map[string]string, origin string, ctl *control.Ser
 	return env
 }
 
+// observed é o que uma execução deixou para ser classificado.
+type observed struct {
+	res        *playwright.Result
+	state      control.State
+	transition bool
+	requests   int // quantas passaram pela origem do ReleaseLab
+	python     bool
+}
+
+func count(events []timeline.Event, kind string) (n int) {
+	for _, e := range events {
+		if e.Kind == kind {
+			n++
+		}
+	}
+	return n
+}
+
 // classify decide se a execução testou o que deveria antes de olhar para o resultado do teste.
-func classify(res *playwright.Result, st control.State, transition bool, msg string) (verdict.Status, string) {
+func classify(o observed, msg string) (verdict.Status, string) {
 	because := func(reason string) (verdict.Status, string) {
 		if msg != "" {
 			reason += "\n" + msg
 		}
 		return verdict.Inconclusive, reason
 	}
+	fixture, call := "importe test de 'releaselab/playwright'", "release.switchTo('B')"
+	if o.python {
+		fixture, call = "receba release como parâmetro do teste", `release.switch_to("B")`
+	}
+	res, st := o.res, o.state
 	switch {
 	case st.Begins == 0 && res.Failed > 0:
 		return because("o teste falhou antes de começar a jornada")
 	case st.Begins == 0 && res.Ran == 0:
 		return because("nenhum teste foi executado; confira test, grep e project")
 	case st.Begins == 0:
-		return because("o teste não usa a fixture release; importe test de '@releaselab/playwright'")
+		return because("o teste não usa a fixture release; " + fixture)
 	case st.Begins > 1:
 		return because("mais de um teste usou release no mesmo cenário; separe em cenários com grep")
 	case st.SwitchError != "":
 		return verdict.Inconclusive, st.SwitchError
+	case o.requests == 0:
+		return because("o navegador não passou pelo ReleaseLab: abra a aplicação com caminhos relativos, como '/', " +
+			"e não fixe outro endereço base nos testes")
 	case !st.Switched && res.Failed == 0:
-		return because("o teste terminou sem chamar release.switchTo('B')")
-	case !st.Switched && transition:
+		return because("o teste terminou sem chamar " + call)
+	case !st.Switched && o.transition:
 		return because("a jornada falhou antes da troca de versão")
 	case res.Failed > 0:
 		return verdict.Fail, msg
@@ -577,7 +660,7 @@ func (r *runner) attachments(list []playwright.Attachment) []report.Evidence {
 			"releaselab-final":      "Fim da jornada",
 			"trace":                 "Trace do Playwright",
 		}[a.Name]
-		out = append(out, report.Evidence{Name: cmpOr(name, a.Name), Path: filepath.ToSlash(rel), Kind: kind})
+		out = append(out, report.Evidence{Name: cmp.Or(name, a.Name), Path: filepath.ToSlash(rel), Kind: kind})
 	}
 	return out
 }
@@ -596,7 +679,7 @@ func (r *runner) collectLogs(dir string) []report.Evidence {
 	return out
 }
 
-// reproduce fixa os commits exatos, para que o comando dê o mesmo resultado amanhã.
+// reproduce fixa os commits e as imagens exatas, para que o comando dê o mesmo resultado amanhã.
 func (r *runner) reproduce(s config.Scenario) string {
 	cmd := []string{"releaselab run -c", quote(r.cfg.File), "--scenario", quote(s.ID)}
 	for _, name := range []string{"A", "B"} {
@@ -605,7 +688,7 @@ func (r *runner) reproduce(s config.Scenario) string {
 		case "git":
 			cmd = append(cmd, "--"+strings.ToLower(name), v.ID)
 		case "image":
-			cmd = append(cmd, "--image-"+strings.ToLower(name), quote(v.Ref))
+			cmd = append(cmd, "--image-"+strings.ToLower(name), quote(cmp.Or(r.versions[name].Pinned, v.Ref)))
 		}
 	}
 	return strings.Join(cmd, " ")
@@ -659,13 +742,6 @@ func shortID(id string) string {
 		return id[:12]
 	}
 	return id
-}
-
-func cmpOr(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
 }
 
 func firstLine(s string) string {

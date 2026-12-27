@@ -16,18 +16,58 @@ type Report struct {
 	SchemaVersion int                `json:"schemaVersion"`
 	Tool          string             `json:"tool"`
 	Project       string             `json:"project"`
+	Profile       string             `json:"profile,omitempty"`
+	Context       Context            `json:"context,omitzero"`
 	StartedAt     time.Time          `json:"startedAt"`
 	DurationMs    int64              `json:"durationMs"`
 	Verdict       verdict.Status     `json:"verdict"`
+	Approved      bool               `json:"approved"`        // a política permite publicar
+	Allow         []string           `json:"allow,omitempty"` // vereditos tolerados pela política
 	Versions      map[string]Version `json:"versions"`
 	Scenarios     []Scenario         `json:"scenarios"`
 }
 
+// Conclude calcula todos os vereditos a partir das execuções, aplica a política e devolve o código de saída.
+func (r *Report) Conclude() int {
+	var all []verdict.Status
+	var results []verdict.Result
+	for i := range r.Scenarios {
+		s := &r.Scenarios[i]
+		cells := map[string]verdict.Status{}
+		for j := range s.Cells {
+			c := &s.Cells[j]
+			var runs []verdict.Status
+			for _, run := range c.Runs {
+				runs = append(runs, run.Status)
+			}
+			c.Status = verdict.Cell(runs)
+			cells[c.Transition] = c.Status
+		}
+		s.Verdict, s.Reason = verdict.Scenario(cells)
+		all = append(all, s.Verdict)
+		results = append(results, verdict.Result{Status: s.Verdict, Critical: s.Critical})
+	}
+	r.Verdict = verdict.Overall(all)
+	code := verdict.Decide(results, r.Allow)
+	r.Approved = code == verdict.ExitPass
+	return code
+}
+
+// Context diz o que estava em teste e de onde veio a execução. Só o CI preenche tudo.
+type Context struct {
+	Repository  string `json:"repository,omitempty"` // dono/nome no GitHub
+	Branch      string `json:"branch,omitempty"`     // branch ou tag da candidata
+	Commit      string `json:"commit,omitempty"`
+	PullRequest int    `json:"pullRequest,omitempty"`
+	RunURL      string `json:"runUrl,omitempty"`
+}
+
 // Version identifica exatamente o que foi testado.
 type Version struct {
+	Label  string `json:"label"`            // nome curto: a tag, a branch ou o que a pessoa escolheu
 	Source string `json:"source"`           // git, image, url ou path
 	Ref    string `json:"ref"`              // o que foi pedido
-	ID     string `json:"id,omitempty"`     // SHA do commit ou ID da imagem
+	ID     string `json:"id,omitempty"`     // SHA do commit ou digest da imagem
 	Notice string `json:"notice,omitempty"` // como a ref foi resolvida
 }
 
@@ -35,6 +75,7 @@ type Version struct {
 type Scenario struct {
 	ID         string         `json:"id"`
 	Test       string         `json:"test"`
+	Critical   bool           `json:"critical"` // pode reprovar a entrega
 	Verdict    verdict.Status `json:"verdict"`
 	Reason     string         `json:"reason"`
 	Divergence *Divergence    `json:"divergence,omitempty"`

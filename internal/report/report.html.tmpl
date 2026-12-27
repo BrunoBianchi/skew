@@ -58,17 +58,21 @@
 <dl>
   {{range $name, $v := .Versions}}
   <dt>Versão {{$name}}</dt>
-  <dd><span class="mono">{{$v.Ref}}</span>{{if $v.ID}} <span class="mono muted">{{short $v.ID}}</span>{{end}}{{if $v.Notice}}<br><span class="muted">{{$v.Notice}}</span>{{end}}</dd>
+  <dd><span class="mono">{{$v.Label}}</span>{{if $v.ID}} <span class="mono muted">{{short $v.ID}}</span>{{end}}{{if $v.Notice}}<br><span class="muted">{{$v.Notice}}</span>{{end}}</dd>
   {{end}}
+  {{with .Context}}{{if or .Branch .PullRequest}}<dt>Mudança</dt>
+  <dd>{{with .PullRequest}}pull request nº {{.}}{{end}}{{if and .PullRequest .Branch}}, {{end}}{{with .Branch}}<span class="mono">{{.}}</span>{{end}}{{with .RunURL}}, <a href="{{.}}">execução no CI</a>{{end}}</dd>{{end}}{{end}}
   <dt>Execução</dt>
-  <dd>{{.StartedAt.Format "2006-01-02 15:04"}} UTC, {{seconds .DurationMs}}</dd>
+  <dd>{{.StartedAt.Format "2006-01-02 15:04"}} UTC, {{seconds .DurationMs}}{{with .Profile}}, perfil {{.}}{{end}}</dd>
+  {{if and .Approved (ne .Verdict "PASS")}}<dt>Política</dt>
+  <dd>aprovado: o problema encontrado não bloqueia a entrega</dd>{{end}}
 </dl>
 
 {{range .Scenarios}}{{$s := .}}
 <section>
   <header>
     <h2>{{.ID}}</h2>
-    <span class="status {{.Verdict}}">{{label .Verdict}}</span>
+    <span class="status {{.Verdict}}">{{label .Verdict}}{{if not .Critical}} <span class="muted">(não bloqueia)</span>{{end}}</span>
   </header>
   <p>{{.Reason}}</p>
 
@@ -114,7 +118,7 @@
       </tbody>
     </table></div>{{end}}
     {{with files .Evidence}}<ul>{{range .}}
-      <li><a href="{{.Path}}">{{.Name}}</a>{{if eq .Kind "trace"}} <span class="muted">abra com <code>npx playwright show-trace {{.Path}}</code></span>{{end}}</li>
+      <li><a href="{{.Path}}">{{.Name}}</a>{{if eq .Kind "trace"}} <span class="muted">abra com <code>{{playwright $s.Test}} show-trace {{.Path}}</code></span>{{end}}</li>
     {{end}}</ul>{{end}}
   </details>
   {{end}}{{end}}

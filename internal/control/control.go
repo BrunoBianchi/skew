@@ -105,7 +105,7 @@ func (s *Server) doSwitch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if in.To != "B" {
-		reply(w, http.StatusBadRequest, map[string]any{"error": "switchTo aceita apenas 'B': o teste sempre começa na versão atual"})
+		reply(w, http.StatusBadRequest, map[string]any{"error": "a troca aceita apenas 'B': o teste sempre começa na versão atual"})
 		return
 	}
 	s.switchMu.Lock()

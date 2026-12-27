@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func load(t *testing.T, yaml string, o Overrides) (*Config, error) {
@@ -54,6 +55,48 @@ func TestOverrides(t *testing.T) {
 	}
 }
 
+func TestProfiles(t *testing.T) {
+	custom := strings.Replace(minimal, "project: x", "project: x\nprofiles: {quick: {max_duration: 1m}, noite: {repeat: 5}}", 1)
+	for _, c := range []struct {
+		yaml, profile string
+		transitions   int
+		repeat        int
+		limit         time.Duration
+	}{
+		{minimal, "", 3, 1, 0},
+		{minimal, "quick", 1, 1, 3 * time.Minute},
+		{minimal, "release", 3, 1, 15 * time.Minute},
+		{custom, "quick", 1, 1, time.Minute},
+		{custom, "noite", 3, 5, 0},
+	} {
+		got, err := load(t, c.yaml, Overrides{Profile: c.profile})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := got.Scenarios[0]
+		if len(s.Transitions) != c.transitions || s.Repeat != c.repeat || got.MaxDuration != c.limit || got.Profile != c.profile {
+			t.Errorf("%s: %+v, limite %s", c.profile, s, got.MaxDuration)
+		}
+	}
+	if got, _ := load(t, minimal, Overrides{Profile: "quick", Transition: "B-B", Repeat: 2}); got.Scenarios[0].Transitions[0] != "B-B" || got.Scenarios[0].Repeat != 2 {
+		t.Error("a linha de comando vence o perfil")
+	}
+	if _, err := load(t, minimal, Overrides{Profile: "nada"}); err == nil {
+		t.Error("perfil inexistente foi aceito")
+	}
+}
+
+func TestCritical(t *testing.T) {
+	yaml := strings.Replace(minimal, "[{id: s, test: a.spec.ts}]", "[{id: s, test: a.spec.ts}, {id: extra, test: a.spec.ts, critical: false}]", 1)
+	c, err := load(t, yaml, Overrides{})
+	if err != nil || !c.Scenarios[0].Required() || c.Scenarios[1].Required() {
+		t.Errorf("%v, %+v", err, c)
+	}
+	if c, _ = load(t, yaml, Overrides{Scenario: "extra"}); !c.Scenarios[0].Required() {
+		t.Error("o cenário pedido pelo nome precisa valer para o código de saída")
+	}
+}
+
 func TestInvalid(t *testing.T) {
 	for want, yaml := range map[string]string{
 		"field repetir not found": strings.Replace(minimal, "project: x", "project: x\nrepetir: 2", 1),
@@ -66,6 +109,8 @@ func TestInvalid(t *testing.T) {
 		"id deve usar":            strings.Replace(minimal, "id: s", "id: ../fora", 1),
 		"informe start":           strings.Replace(minimal, "start: ./app, ", "", 1),
 		"origin deve ser":         strings.Replace(minimal, "project: x", "project: x\norigin: https://app.test", 1),
+		"perfil q: transição":     strings.Replace(minimal, "project: x", "project: x\nprofiles: {q: {transitions: [B-A]}}", 1),
+		"precisa ser critical":    strings.Replace(minimal, "id: s", "id: s, critical: false", 1),
 		"policy.allow aceita":     strings.Replace(minimal, "project: x", "project: x\npolicy: {allow: [FAIL]}", 1),
 	} {
 		if _, err := load(t, yaml, Overrides{}); err == nil || !strings.Contains(err.Error(), want) {

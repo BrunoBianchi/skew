@@ -28,9 +28,10 @@ const (
 
 // Version é uma versão já baixada, pronta para subir quantas vezes for preciso.
 type Version struct {
-	Name string
-	Spec config.Version
-	Dir  string // pasta da aplicação; vazia para image e url
+	Name   string
+	Spec   config.Version
+	Dir    string // pasta da aplicação; vazia para image e url
+	Pinned string // a imagem pelo digest do registro, que não muda como uma tag; vazio se ela só existe aqui
 }
 
 // RunEnv identifica a execução a que uma instância pertence.
@@ -67,7 +68,7 @@ func (i *Instance) Stop() {
 func (v *Version) Prepare(ctx context.Context, log io.Writer) (string, error) {
 	switch {
 	case v.Spec.Image != "":
-		return prepareImage(ctx, v.Spec.Image, log)
+		return v.prepareImage(ctx, log)
 	case v.Spec.URL != "":
 		return v.Spec.URL, nil
 	}
@@ -88,10 +89,23 @@ func (v *Version) Prepare(ctx context.Context, log io.Writer) (string, error) {
 	return "", nil
 }
 
-func prepareImage(ctx context.Context, image string, log io.Writer) (string, error) {
+func (v *Version) prepareImage(ctx context.Context, log io.Writer) (string, error) {
+	image := v.Spec.Image
 	inspect := func() (string, error) {
-		out, err := exec.CommandContext(ctx, "docker", "image", "inspect", "--format", "{{.Id}}", "--", image).Output()
-		return strings.TrimSpace(string(out)), err
+		format := "{{.Id}}{{range .RepoDigests}} {{.}}{{end}}"
+		out, err := exec.CommandContext(ctx, "docker", "image", "inspect", "--format", format, "--", image).Output()
+		if err != nil {
+			return "", err
+		}
+		ids := strings.Fields(string(out))
+		if len(ids) == 0 {
+			return "", fmt.Errorf("o Docker não informou o ID da imagem %s", image)
+		}
+		if v.Pinned = registryDigest(image, ids[1:]); v.Pinned != "" {
+			_, digest, _ := strings.Cut(v.Pinned, "@")
+			return digest, nil
+		}
+		return ids[0], nil
 	}
 	if id, err := inspect(); err == nil {
 		return id, nil
@@ -102,6 +116,25 @@ func prepareImage(ctx context.Context, image string, log io.Writer) (string, err
 		return "", fmt.Errorf("não foi possível baixar a imagem %s: %w", image, err)
 	}
 	return inspect()
+}
+
+// registryDigest escolhe, entre os digests conhecidos, o do repositório de onde a imagem foi pedida.
+func registryDigest(image string, digests []string) string {
+	for _, d := range digests {
+		if repo, _, ok := strings.Cut(d, "@"); ok && repo == imageRepo(image) {
+			return d
+		}
+	}
+	return ""
+}
+
+// imageRepo tira a tag e o digest e usa o nome curto do Docker Hub, como o Docker faz.
+func imageRepo(image string) string {
+	image, _, _ = strings.Cut(image, "@")
+	if i := strings.LastIndex(image, ":"); i > strings.LastIndex(image, "/") {
+		image = image[:i]
+	}
+	return strings.TrimPrefix(strings.TrimPrefix(image, "docker.io/"), "library/")
 }
 
 // Start sobe a versão e espera o health check.

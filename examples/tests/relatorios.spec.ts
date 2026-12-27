@@ -1,4 +1,4 @@
-import { test, expect } from '@releaselab/playwright';
+import { test, expect } from 'releaselab/playwright';
 
 test('rota carregada sob demanda abre depois do deploy', async ({ page, release }) => {
   await page.goto('/');

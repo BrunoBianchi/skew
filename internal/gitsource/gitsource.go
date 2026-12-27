@@ -4,9 +4,9 @@ package gitsource
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -15,12 +15,15 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"time"
+
+	"github.com/BrunoBianchi/skew/internal/ci"
+	"github.com/BrunoBianchi/skew/internal/githubapi"
 )
 
 // Checkout é uma versão pronta para uso em disco.
 type Checkout struct {
 	Ref    string // o que foi pedido
+	Label  string // nome da tag ou da branch; vazio quando só há o commit
 	SHA    string // o commit exato
 	Root   string // raiz do worktree
 	Notice string // aviso a mostrar, se houver
@@ -51,7 +54,7 @@ func Local(ctx context.Context, dir string) (*Source, error) {
 
 // GitHub usa um repositório remoto, baixado para dir.
 func GitHub(ctx context.Context, slug, dir string) (*Source, error) {
-	return remote(ctx, serverURL()+"/"+slug+".git", slug, dir)
+	return remote(ctx, githubapi.ServerURL()+"/"+slug+".git", slug, dir)
 }
 
 func remote(ctx context.Context, url, slug, dir string) (*Source, error) {
@@ -70,16 +73,20 @@ func remote(ctx context.Context, url, slug, dir string) (*Source, error) {
 // Root é a raiz do repositório de origem.
 func (s *Source) Root() string { return s.repoDir }
 
+// Slug é dono/nome no GitHub, ou vazio se o remoto origin não for de lá.
+func (s *Source) Slug() string { return s.slug }
+
 // Checkout resolve ref, baixa o commit e cria um worktree em dir.
 func (s *Source) Checkout(ctx context.Context, ref, dir string) (*Checkout, error) {
-	sha, notice, err := s.resolve(ctx, ref)
+	c, err := s.resolve(ctx, ref)
 	if err != nil {
 		return nil, fmt.Errorf("não foi possível obter %q: %w", ref, err)
 	}
-	if _, err := git(ctx, s.repoDir, "worktree", "add", "--quiet", "--detach", dir, sha); err != nil {
-		return nil, fmt.Errorf("não foi possível extrair %s: %w", short(sha), err)
+	if _, err := git(ctx, s.repoDir, "worktree", "add", "--quiet", "--detach", dir, c.SHA); err != nil {
+		return nil, fmt.Errorf("não foi possível extrair %s: %w", short(c.SHA), err)
 	}
-	return &Checkout{Ref: ref, SHA: sha, Root: dir, Notice: notice, repo: s.repoDir}, nil
+	c.Ref, c.Root, c.repo = ref, dir, s.repoDir
+	return c, nil
 }
 
 // Remove apaga o worktree e o registro dele no repositório.
@@ -88,29 +95,94 @@ func (c *Checkout) Remove(ctx context.Context) error {
 	return err
 }
 
-func (s *Source) resolve(ctx context.Context, ref string) (sha, notice string, err error) {
-	switch ref {
-	case "auto":
-		tag, err := s.latestRelease(ctx)
-		if errors.Is(err, errNoRelease) {
-			return s.base(ctx)
-		}
-		if err != nil {
-			return "", "", err
-		}
-		sha, _, err := s.fetch(ctx, "refs/tags/"+tag)
-		return sha, "versão resolvida para a release " + tag, err
-	case "latest-release":
-		tag, err := s.latestRelease(ctx)
-		if err != nil {
-			return "", "", err
-		}
-		sha, _, err := s.fetch(ctx, "refs/tags/"+tag)
-		return sha, "versão resolvida para a release " + tag, err
-	case "base":
+// resolve descobre o commit e o nome de uma ref.
+func (s *Source) resolve(ctx context.Context, ref string) (*Checkout, error) {
+	keyword, environment, _ := strings.Cut(ref, ":")
+	switch {
+	case ref == "auto":
+		return s.auto(ctx)
+	case ref == "latest-release":
+		return s.release(ctx)
+	case ref == "base":
 		return s.base(ctx)
+	case keyword == "deployed":
+		return s.deployed(ctx, cmp.Or(environment, "production"))
 	}
-	return s.fetch(ctx, strings.TrimPrefix(ref, "origin/"))
+	ref = strings.TrimPrefix(ref, "origin/")
+	sha, notice, err := s.fetch(ctx, ref)
+	c := &Checkout{SHA: sha, Notice: notice}
+	if !strings.HasPrefix(sha, ref) {
+		c.Label = branchOrTag(ref)
+	}
+	return c, err
+}
+
+// auto prefere o que está comprovadamente no ar: o último deploy, a última release, a base da mudança.
+func (s *Source) auto(ctx context.Context) (*Checkout, error) {
+	c, err := s.deployed(ctx, "production")
+	var api *githubapi.Error
+	denied := errors.As(err, &api) && api.Status == http.StatusForbidden
+	// Qualquer outro erro para aqui: trocar a versão em silêncio daria um resultado sobre outra coisa.
+	if !denied && !errors.Is(err, githubapi.ErrNotFound) {
+		return c, err
+	}
+	if c, err = s.release(ctx); errors.Is(err, githubapi.ErrNotFound) {
+		c, err = s.base(ctx)
+	}
+	if err == nil && denied {
+		c.Notice += "; o token não pode ler os deploys (permissão deployments: read)"
+	}
+	return c, err
+}
+
+// deployed usa o último deploy que terminou com sucesso, registrado no GitHub por jobs com environment.
+func (s *Source) deployed(ctx context.Context, environment string) (*Checkout, error) {
+	if s.slug == "" {
+		return nil, fmt.Errorf("deploy em %s: %w", environment, githubapi.ErrNotFound)
+	}
+	d, err := githubapi.FromEnv().LastDeployment(ctx, s.slug, environment, ci.Context().Commit)
+	if err != nil {
+		return nil, fmt.Errorf("deploy em %s: %w", environment, err)
+	}
+	sha, _, err := s.fetch(ctx, d.SHA)
+	c := &Checkout{SHA: sha, Notice: "versão resolvida para o último deploy em " + environment}
+	if !strings.HasPrefix(sha, d.Ref) {
+		c.Label = branchOrTag(d.Ref)
+	}
+	return c, err
+}
+
+func (s *Source) release(ctx context.Context) (*Checkout, error) {
+	if s.slug == "" {
+		return nil, fmt.Errorf("última release: %w", githubapi.ErrNotFound)
+	}
+	tag, err := githubapi.FromEnv().LatestRelease(ctx, s.slug, ci.Tag())
+	if err != nil {
+		return nil, fmt.Errorf("última release (informe a versão com --a): %w", err)
+	}
+	sha, _, err := s.fetch(ctx, "refs/tags/"+tag)
+	return &Checkout{Label: tag, SHA: sha, Notice: "versão resolvida para a release " + tag}, err
+}
+
+func branchOrTag(ref string) string {
+	return strings.TrimPrefix(strings.TrimPrefix(ref, "refs/heads/"), "refs/tags/")
+}
+
+// Describe identifica o código que está em dir: a branch e o commit. Com alterações não commitadas o commit
+// volta vazio, porque ele não descreve o que vai ser testado.
+func Describe(ctx context.Context, dir string) (branch, sha string) {
+	sha, err := git(ctx, dir, "rev-parse", "--verify", "--quiet", "HEAD")
+	if err != nil {
+		return "", ""
+	}
+	if branch, err = git(ctx, dir, "symbolic-ref", "--quiet", "--short", "HEAD"); err != nil {
+		// O checkout do GitHub Actions não fica em uma branch.
+		branch = cmp.Or(os.Getenv("GITHUB_HEAD_REF"), os.Getenv("GITHUB_REF_NAME"))
+	}
+	if changes, err := git(ctx, dir, "status", "--porcelain", "--untracked-files=no", "--", "."); err != nil || changes != "" {
+		sha = ""
+	}
+	return branch, sha
 }
 
 var shaPattern = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
@@ -142,104 +214,27 @@ func (s *Source) local(ctx context.Context, ref string) (string, error) {
 }
 
 // base é o código que a mudança pretende substituir.
-func (s *Source) base(ctx context.Context) (string, string, error) {
-	event := readEvent()
-	if event.PullRequest.Base.SHA != "" {
-		sha, _, err := s.fetch(ctx, event.PullRequest.Base.SHA)
-		return sha, "versão resolvida para a base do pull request (" + event.PullRequest.Base.Ref + ")", err
+func (s *Source) base(ctx context.Context) (*Checkout, error) {
+	event := ci.ReadEvent()
+	if base := event.PullRequest.Base; base.SHA != "" {
+		sha, _, err := s.fetch(ctx, base.SHA)
+		return &Checkout{Label: base.Ref, SHA: sha, Notice: "versão resolvida para a base do pull request (" + base.Ref + ")"}, err
 	}
 	if event.Before != "" && strings.Trim(event.Before, "0") != "" {
 		// Depois de um force-push o commit anterior pode não existir mais no remoto.
 		if sha, _, err := s.fetch(ctx, event.Before); err == nil {
-			return sha, "versão resolvida para o commit anterior ao push", nil
+			return &Checkout{SHA: sha, Notice: "versão resolvida para o commit anterior ao push"}, nil
 		}
 	}
 	sha, _, err := s.fetch(ctx, "HEAD")
-	return sha, "versão resolvida para a branch padrão do repositório", err
-}
-
-type event struct {
-	Before      string `json:"before"`
-	PullRequest struct {
-		Base struct {
-			SHA string `json:"sha"`
-			Ref string `json:"ref"`
-		} `json:"base"`
-	} `json:"pull_request"`
-}
-
-func readEvent() (e event) {
-	if raw, err := os.ReadFile(os.Getenv("GITHUB_EVENT_PATH")); err == nil {
-		_ = json.Unmarshal(raw, &e)
-	}
-	return e
-}
-
-var errNoRelease = errors.New("o repositório não tem release publicada no GitHub")
-
-func (s *Source) latestRelease(ctx context.Context) (string, error) {
-	if s.slug == "" {
-		return "", errNoRelease
-	}
-	api := os.Getenv("GITHUB_API_URL")
-	if api == "" {
-		api = "https://api.github.com"
-	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, api+"/repos/"+s.slug+"/releases/latest", nil)
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "releaselab")
-	if t := token(); t != "" {
-		req.Header.Set("Authorization", "Bearer "+t)
-	}
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("consulta à última release falhou (informe a versão com --a): %w", err)
-	}
-	defer res.Body.Close()
-	if res.StatusCode == http.StatusNotFound {
-		return "", errNoRelease
-	}
-	if res.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("consulta à última release falhou com HTTP %d (informe a versão com --a)", res.StatusCode)
-	}
-	var body struct {
-		Tag string `json:"tag_name"`
-	}
-	if err := json.NewDecoder(res.Body).Decode(&body); err != nil {
-		return "", err
-	}
-	if body.Tag == "" {
-		return "", errNoRelease
-	}
-	return body.Tag, nil
-}
-
-func token() string {
-	for _, k := range []string{"RELEASELAB_GITHUB_TOKEN", "GITHUB_TOKEN", "GH_TOKEN"} {
-		if t := os.Getenv(k); t != "" {
-			return t
-		}
-	}
-	return ""
-}
-
-func serverURL() string {
-	if u := os.Getenv("GITHUB_SERVER_URL"); u != "" {
-		return strings.TrimSuffix(u, "/")
-	}
-	return "https://github.com"
+	return &Checkout{SHA: sha, Notice: "versão resolvida para a branch padrão do repositório"}, err
 }
 
 var remotePattern = regexp.MustCompile(`^(?:https?://(?:[^@/]+@)?|ssh://git@|git@)([^/:]+)[/:]([^/]+/[^/]+?)(?:\.git)?/?$`)
 
 func slugFromRemote(remote string) string {
 	m := remotePattern.FindStringSubmatch(remote)
-	if m == nil || m[1] != strings.TrimPrefix(strings.TrimPrefix(serverURL(), "https://"), "http://") {
+	if m == nil || m[1] != strings.TrimPrefix(strings.TrimPrefix(githubapi.ServerURL(), "https://"), "http://") {
 		return ""
 	}
 	return m[2]
@@ -251,10 +246,10 @@ func git(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
 	// O token vai pelo ambiente: na linha de comando ele apareceria na lista de processos.
 	// Se o repositório já tem credenciais próprias, elas prevalecem.
-	if t := token(); t != "" && args[0] == "fetch" && !hasAuth(ctx, dir) {
+	if t := githubapi.Token(); t != "" && args[0] == "fetch" && !hasAuth(ctx, dir) {
 		basic := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + t))
 		cmd.Env = append(cmd.Env, "GIT_CONFIG_COUNT=1",
-			"GIT_CONFIG_KEY_0=http."+serverURL()+"/.extraheader",
+			"GIT_CONFIG_KEY_0=http."+githubapi.ServerURL()+"/.extraheader",
 			"GIT_CONFIG_VALUE_0=AUTHORIZATION: basic "+basic)
 	}
 	var stdout, stderr bytes.Buffer

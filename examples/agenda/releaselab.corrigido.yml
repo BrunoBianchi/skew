@@ -1,0 +1,23 @@
+# Correção: a chave que assina as sessões é a mesma nas duas versões.
+# Resultado esperado: PASS.
+project: agenda
+
+app:
+  start: python3 app.py
+  env:
+    SECRET_KEY: chave-de-teste # em produção, vem do cofre de segredos
+
+versions:
+  A:
+    env: { VERSAO: 1.8.0 }
+  B:
+    env: { VERSAO: 1.9.0 }
+
+probes:
+  totalDeConsultas:
+    http: /consultas/total
+    field: total
+
+scenarios:
+  - id: consulta-durante-deploy
+    test: tests/test_consulta.py

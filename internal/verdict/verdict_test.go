@@ -44,22 +44,33 @@ func TestScenario(t *testing.T) {
 	}
 }
 
-func TestExitCode(t *testing.T) {
+func TestDecide(t *testing.T) {
+	must := func(all ...Status) (out []Result) {
+		for _, s := range all {
+			out = append(out, Result{s, true})
+		}
+		return out
+	}
+	optional := func(s Status) Result { return Result{s, false} }
 	for _, c := range []struct {
-		in    []Status
+		in    []Result
 		allow []string
 		want  int
 	}{
-		{[]Status{Pass}, nil, 0},
-		{nil, nil, 3},
-		{[]Status{Pass, Inconclusive}, nil, 3},
-		{[]Status{Inconclusive, TransitionRegression}, nil, 1},
-		{[]Status{Flaky}, nil, 1},
-		{[]Status{Flaky, Inconclusive}, []string{"FLAKY", "INCONCLUSIVE"}, 0},
-		{[]Status{Inconclusive, Fail}, []string{"INCONCLUSIVE"}, 1},
+		{must(Pass), nil, ExitPass},
+		{nil, nil, ExitInconclusive},
+		{must(Pass, Inconclusive), nil, ExitInconclusive},
+		{must(Inconclusive, Pass), nil, ExitInconclusive},
+		{must(Inconclusive, TransitionRegression), nil, ExitFail},
+		{must(Flaky), nil, ExitFail},
+		{must(Flaky, Inconclusive), []string{"FLAKY", "INCONCLUSIVE"}, ExitPass},
+		{must(Inconclusive, Fail), []string{"INCONCLUSIVE"}, ExitFail},
+		{append(must(Pass), optional(TransitionRegression)), nil, ExitPass},
+		{append(must(Fail), optional(Pass)), nil, ExitFail},
+		{[]Result{optional(Pass)}, nil, ExitInconclusive},
 	} {
-		if got := ExitCode(c.in, c.allow); got != c.want {
-			t.Errorf("ExitCode(%v, %v) = %d, esperado %d", c.in, c.allow, got, c.want)
+		if got := Decide(c.in, c.allow); got != c.want {
+			t.Errorf("Decide(%v, %v) = %d, esperado %d", c.in, c.allow, got, c.want)
 		}
 	}
 }
