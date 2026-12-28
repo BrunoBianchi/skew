@@ -157,37 +157,34 @@ type Check struct {
 	DetailsURL string
 }
 
-// WriteCheck atualiza o check id ou, com id zero, cria um. retry procura antes um que já tenha sido criado,
-// porque a resposta de uma tentativa anterior pode ter se perdido.
-func (a *App) WriteCheck(ctx context.Context, repo Repository, id int64, c Check, retry bool) (int64, error) {
+// WriteCheck atualiza o check id. Com id zero, cria o que substitui o check previous, já concluído, ou o primeiro do commit.
+// Antes de criar, procura por ele: a resposta de uma tentativa anterior pode ter se perdido.
+func (a *App) WriteCheck(ctx context.Context, repo Repository, id, previous int64, c Check) (int64, error) {
 	api, err := a.checks(ctx, repo)
 	if err != nil {
-		return id, err
+		return 0, err
 	}
 	base := "/repos/" + repo.FullName
-	external := fmt.Sprintf("releaselab:%d:%s", repo.ID, c.SHA)
-	if id == 0 && retry {
+	external := fmt.Sprintf("releaselab:%d:%s:%d", repo.ID, c.SHA, previous)
+	if id == 0 {
 		if id, err = find(ctx, api, base, c.SHA, external); err != nil {
 			return 0, err
 		}
 	}
-	in := map[string]any{
-		"name": CheckName, "status": c.Status, "external_id": external,
-		"output": map[string]string{"title": c.Title, "summary": c.Summary},
-	}
+	in := map[string]any{"name": CheckName, "status": c.Status, "output": map[string]string{"title": c.Title, "summary": c.Summary}}
 	if c.DetailsURL != "" {
 		in["details_url"] = c.DetailsURL
 	}
 	if c.Conclusion != "" {
 		in["conclusion"] = c.Conclusion
 	}
-	var out struct {
-		ID int64 `json:"id"`
-	}
 	if id != 0 {
 		return id, api.Do(ctx, http.MethodPatch, base+"/check-runs/"+strconv.FormatInt(id, 10), in, nil)
 	}
-	in["head_sha"] = c.SHA
+	in["head_sha"], in["external_id"] = c.SHA, external
+	var out struct {
+		ID int64 `json:"id"`
+	}
 	err = api.Do(ctx, http.MethodPost, base+"/check-runs", in, &out)
 	return out.ID, err
 }
@@ -199,7 +196,7 @@ func find(ctx context.Context, api *githubapi.Client, base, sha, external string
 			External string `json:"external_id"`
 		} `json:"check_runs"`
 	}
-	if err := api.Do(ctx, http.MethodGet, base+"/commits/"+sha+"/check-runs?per_page=100&check_name="+CheckName, nil, &out); err != nil {
+	if err := api.Do(ctx, http.MethodGet, base+"/commits/"+sha+"/check-runs?filter=all&per_page=100&check_name="+CheckName, nil, &out); err != nil {
 		return 0, err
 	}
 	for _, r := range out.Runs {

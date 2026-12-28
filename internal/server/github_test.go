@@ -79,6 +79,9 @@ func (g *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		answer(201, in)
 	case strings.HasPrefix(path, "PATCH /repos/acme/loja/check-runs/"):
 		id, _ := strconv.ParseInt(r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:], 10, 64)
+		if g.checks[id]["status"] == "completed" && in["status"] != "completed" {
+			g.Errorf("reabriu o check %d, que já tinha terminado", id)
+		}
 		for k, v := range in {
 			g.checks[id][k] = v
 		}
@@ -87,7 +90,7 @@ func (g *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(path, "GET /repos/acme/loja/commits/"):
 		found := []map[string]any{}
 		for _, c := range g.checks {
-			if strings.Contains(path, c["head_sha"].(string)) && r.URL.Query().Get("check_name") == c["name"] {
+			if strings.Contains(path, c["head_sha"].(string)) && r.URL.Query().Get("check_name") == c["name"] && r.URL.Query().Get("filter") == "all" {
 				found = append(found, c)
 			}
 		}
@@ -116,23 +119,28 @@ func (g *fakeGitHub) isApp(jwt string) bool {
 		claims.Iat < now && claims.Exp > now && claims.Exp-claims.Iat <= 600
 }
 
-// check devolve o único check do commit, como apareceria no pull request.
+// check devolve o check mais novo do commit, que é o que aparece no pull request.
 func (g *fakeGitHub) check(sha string) (id int64, status, conclusion, title, summary string) {
 	g.Helper()
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	for k, c := range g.checks {
-		if c["head_sha"] != sha {
-			continue
+		if c["head_sha"] == sha {
+			id = max(id, k)
 		}
-		if id != 0 {
-			g.Fatalf("há mais de um check no commit %s", sha)
-		}
-		out := c["output"].(map[string]any)
-		conclusion, _ = c["conclusion"].(string)
-		id, status, title, summary = k, c["status"].(string), out["title"].(string), out["summary"].(string)
 	}
-	return
+	for k, c := range g.checks {
+		if c["head_sha"] == sha && k != id && c["status"] != "completed" {
+			g.Errorf("o check %d foi substituído sem terminar", k)
+		}
+	}
+	if id == 0 {
+		return
+	}
+	c := g.checks[id]
+	out := c["output"].(map[string]any)
+	conclusion, _ = c["conclusion"].(string)
+	return id, c["status"].(string), conclusion, out["title"].(string), out["summary"].(string)
 }
 
 const hookSecret = "segredo do webhook"
@@ -352,21 +360,36 @@ func TestReportOnlyTouchesItsOwnRepository(t *testing.T) {
 
 func TestLostAnswerDoesNotDuplicateTheCheck(t *testing.T) {
 	l, g := newGitHubLab(t, Config{})
-	g.broken = func(r *http.Request) bool { return r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/check-runs") }
-	l.hook("pull_request", pull("opened", sha("b"), 42))
-	if _, err := l.syncCheck(ctx); err == nil || !strings.Contains(err.Error(), "502") {
-		t.Fatalf("esperava a falha do GitHub: %v", err)
+	lose := func() {
+		t.Helper()
+		g.broken = func(r *http.Request) bool { return r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/check-runs") }
+		if _, err := l.syncCheck(ctx); err == nil || !strings.Contains(err.Error(), "502") {
+			t.Fatalf("esperava a falha do GitHub: %v", err)
+		}
+		g.broken = nil
 	}
+	l.hook("pull_request", pull("opened", sha("b"), 42))
+	lose()
 	if more, err := l.syncCheck(ctx); more || err != nil {
 		t.Errorf("tentou de novo sem esperar: %v", err)
 	}
-	g.broken = nil
 	if _, err := l.store.db.Exec(ctx, `update github_checks set next_attempt_at = now()`); err != nil {
 		t.Fatal(err)
 	}
 	l.sync()
-	if id, status, _, _, _ := g.check(sha("b")); id != 1 || status != "queued" {
-		t.Errorf("depois da falha: %d %s", id, status)
+	if id, status, _, _, _ := g.check(sha("b")); id != 1 || status != "queued" || len(g.checks) != 1 {
+		t.Errorf("depois da falha: %d %s, %d checks", id, status, len(g.checks))
+	}
+
+	// O mesmo ao repetir. Aqui o estado muda antes da nova tentativa.
+	l.send(sample(0, sha("b"), map[string]verdict.Status{"compra": verdict.Fail}))
+	l.sync()
+	l.hook("check_run", rerequest(sha("b"), 1))
+	lose()
+	l.send(sample(1, sha("b"), map[string]verdict.Status{"compra": verdict.Pass}))
+	l.sync()
+	if id, _, conclusion, _, _ := g.check(sha("b")); id != 2 || conclusion != "success" || len(g.checks) != 2 {
+		t.Errorf("depois da repetição: %d %s, %d checks", id, conclusion, len(g.checks))
 	}
 }
 
@@ -382,8 +405,19 @@ func TestRerunAndUninstall(t *testing.T) {
 	}
 	l.hook("check_run", rerequest(sha("b"), id))
 	l.sync()
-	if _, status, _, _, summary := g.check(sha("b")); status != "queued" || !strings.Contains(summary, "Re-run jobs") {
+	again, status, _, _, summary := g.check(sha("b"))
+	if again == id || status != "queued" || !strings.Contains(summary, "Re-run jobs") {
 		t.Errorf("reexecução: %s %q", status, summary)
+	}
+	if g.checks[id]["conclusion"] != "failure" {
+		t.Error("o resultado anterior saiu do histórico")
+	}
+	// O botão do check antigo não vale mais: quem responde pelo commit é o novo.
+	writes := g.writes
+	l.hook("check_run", rerequest(sha("b"), id))
+	l.sync()
+	if g.writes != writes {
+		t.Error("repetiu a partir de um check que já foi substituído")
 	}
 
 	l.hook("installation", `{"action":"deleted","installation":{"id":99}}`)

@@ -129,13 +129,61 @@ func TestAbandonedRunIsReported(t *testing.T) {
 	if _, err := l.store.db.Exec(ctx, `update runs set status = 'running', heartbeat_at = now() - interval '2 minutes'`); err != nil {
 		t.Fatal(err)
 	}
-	if more, err := l.runNext(ctx); more || err != nil {
-		t.Fatal(more, err)
+	if _, err := l.abandoned(ctx); err != nil {
+		t.Fatal(err)
 	}
 	l.call("acme read", "GET", "/v1/runs/"+run.ID, nil, 200, &run)
 	if run.Status != api.RunFailed || !strings.Contains(run.Error, "parou") {
 		t.Errorf("%+v", run)
 	}
+}
+
+// Uma execução pode acabar sem relatório de várias formas, e nenhuma delas pode deixar o check em andamento para sempre.
+func TestRunWithoutResultClosesTheCheck(t *testing.T) {
+	l, g := newGitHubLab(t, Config{Projects: []Project{{"acme", project(t)}}})
+	rerun := func(commit string) string {
+		t.Helper()
+		l.send(sample(0, commit, map[string]verdict.Status{"compra": verdict.Fail}))
+		l.sync()
+		id, _, _, _, _ := g.check(commit)
+		l.hook("check_run", rerequest(commit, id))
+		l.sync()
+		if _, status, _, _, _ := g.check(commit); status != "queued" {
+			t.Fatalf("na fila, o check está como %q", status)
+		}
+		var runs []api.Run
+		l.call("acme read", "GET", "/v1/runs", nil, 200, &runs)
+		return runs[0].ID
+	}
+	// O processo morreu um minuto depois de começar, sem encerrar nada; outro sobe e arruma.
+	crash := func(run string, before func()) {
+		t.Helper()
+		if _, err := l.store.db.Exec(ctx, `update runs set status = 'running', started_at = $2, heartbeat_at = now() - interval '2 minutes' where id = $1`,
+			run, began.Add(time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		before()
+		if _, err := l.abandoned(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expect := func(commit, conclusion, title string) {
+		t.Helper()
+		l.sync()
+		if _, status, got, about, _ := g.check(commit); status != "completed" || got != conclusion || about != title {
+			t.Errorf("%s %s %q", status, got, about)
+		}
+	}
+
+	l.call("acme write", "POST", "/v1/runs/"+rerun(sha("b"))+"/cancel", nil, 202, nil)
+	expect(sha("b"), "failure", "Não foi possível testar")
+
+	crash(rerun(sha("c")), func() {})
+	expect(sha("c"), "failure", "Não foi possível testar")
+
+	// O workflow testou o mesmo commit depois que a execução daqui começou: vale o resultado dele.
+	crash(rerun(sha("d")), func() { l.send(sample(2, sha("d"), map[string]verdict.Status{"compra": verdict.Pass})) })
+	expect(sha("d"), "success", "As jornadas sobrevivem ao deploy")
 }
 
 func TestRerunOnTheServer(t *testing.T) {

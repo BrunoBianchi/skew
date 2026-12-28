@@ -111,6 +111,7 @@ func (s *Server) Work(ctx context.Context) {
 	if len(s.projects) > 0 {
 		loop("fila de execuções", s.runs, 5*time.Second, s.runNext)
 	}
+	loop("execuções abandonadas", nil, stale, s.abandoned)
 	if s.GitHub != nil {
 		loop("checks do GitHub", s.checks, 10*time.Second, s.syncCheck)
 	}

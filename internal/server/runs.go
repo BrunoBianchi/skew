@@ -29,9 +29,27 @@ const (
 
 const runColumns = `id::text, project, a, b, profile, scenario, status, error, coalesce(release_id::text, ''), created_at, started_at, finished_at`
 
+func runFields(r *api.Run) []any {
+	return []any{&r.ID, &r.Project, &r.A, &r.B, &r.Profile, &r.Scenario, &r.Status, &r.Error, &r.ReleaseID, &r.CreatedAt, &r.StartedAt, &r.FinishedAt}
+}
+
 func scanRun(row pgx.CollectableRow) (r api.Run, err error) {
-	err = row.Scan(&r.ID, &r.Project, &r.A, &r.B, &r.Profile, &r.Scenario, &r.Status, &r.Error, &r.ReleaseID, &r.CreatedAt, &r.StartedAt, &r.FinishedAt)
+	err = row.Scan(runFields(&r)...)
 	return r, err
+}
+
+// job é uma execução com o que só o servidor usa: a organização e o commit cujo check ela atualiza.
+type job struct {
+	api.Run
+	org   int64
+	about report.Context
+}
+
+const jobColumns = runColumns + `, org_id, commit, pull_request`
+
+func scanJob(row pgx.CollectableRow) (j job, err error) {
+	err = row.Scan(append(runFields(&j.Run), &j.org, &j.about.Commit, &j.about.PullRequest)...)
+	return j, err
 }
 
 func overrides(r api.RunRequest) config.Overrides {
@@ -143,7 +161,7 @@ func (s *Server) cancelRun(w http.ResponseWriter, r *http.Request, who *principa
 		return err
 	}
 	// O que está na fila sai dela na hora. O que está rodando para no próximo sinal de vida.
-	if _, err := s.store.db.Exec(r.Context(), `update runs set cancel_requested = true,
+	if err := s.endRuns(r.Context(), `update runs set cancel_requested = true,
 			status = case when status = 'queued' then 'canceled' else status end,
 			finished_at = case when status = 'queued' then now() else finished_at end
 		where id = $1 and status in ('queued', 'running')`, run.ID); err != nil {
@@ -155,36 +173,72 @@ func (s *Server) cancelRun(w http.ResponseWriter, r *http.Request, who *principa
 	return writeJSON(w, http.StatusAccepted, run)
 }
 
+// abandoned encerra as execuções de um servidor que parou sem avisar.
+func (s *Server) abandoned(ctx context.Context) (bool, error) {
+	return false, s.endRuns(ctx, `update runs set status = 'failed', finished_at = now(), error = 'o servidor parou durante a execução'
+		where status = 'running' and heartbeat_at < now() - $1::interval`, stale)
+}
+
+// endRuns muda o estado de execuções e fecha o check das que acabaram sem relatório: sem isso, ele ficaria para sempre
+// em andamento. O motivo não vai para o GitHub; fica na execução, para quem tem um token.
+func (s *Server) endRuns(ctx context.Context, sql string, args ...any) error {
+	err := s.store.tx(ctx, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, sql+` returning `+jobColumns, args...)
+		if err != nil {
+			return err
+		}
+		jobs, err := pgx.CollectRows(rows, scanJob)
+		if err != nil {
+			return err
+		}
+		for _, j := range jobs {
+			if j.Status == api.RunRunning || j.ReleaseID != "" {
+				continue
+			}
+			at := time.Now()
+			if j.StartedAt != nil {
+				at = *j.StartedAt // um resultado que começou depois desta execução continua valendo
+			}
+			if err := s.mark(ctx, tx, j.org, j.Project, j.about, at, githubapp.Check{Status: "completed", Conclusion: "failure",
+				Title: "Não foi possível testar", Summary: "A execução " + j.ID + " terminou sem resultado. Isso não aprova nem reprova a versão."}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err == nil {
+		wake(s.checks)
+	}
+	return err
+}
+
 // runNext executa o próximo pedido da fila, se houver.
 func (s *Server) runNext(ctx context.Context) (bool, error) {
-	if _, err := s.store.db.Exec(ctx, `update runs set status = 'failed', finished_at = now(), error = 'o servidor parou durante a execução'
-		where status = 'running' and heartbeat_at < now() - $1::interval`, stale); err != nil {
-		return false, err
-	}
 	var orgs []int64
 	var names []string
 	for key := range s.projects {
 		orgs, names = append(orgs, key.org), append(names, key.name)
 	}
-	var run api.Run
-	var org int64
-	var about report.Context
-	err := s.store.db.QueryRow(ctx, `update runs set status = 'running', started_at = now(), heartbeat_at = now()
+	// O horário é o deste processo, o mesmo que o relatório vai usar.
+	rows, err := s.store.db.Query(ctx, `update runs set status = 'running', started_at = $3, heartbeat_at = now()
 		where id = (select id from runs where status = 'queued' and (org_id, project) in (select * from unnest($1::bigint[], $2::text[]))
 			order by created_at limit 1 for update skip locked)
-		returning id::text, org_id, project, a, b, profile, scenario, commit, pull_request`, orgs, names).
-		Scan(&run.ID, &org, &run.Project, &run.A, &run.B, &run.Profile, &run.Scenario, &about.Commit, &about.PullRequest)
+		returning `+jobColumns, orgs, names, time.Now())
+	if err != nil {
+		return false, err
+	}
+	j, err := pgx.CollectExactlyOneRow(rows, scanJob)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	s.Log.Info("execução iniciada", "projeto", run.Project, "id", run.ID)
-	if err := s.announce(ctx, org, run.Project, about, time.Now(), inProgress); err != nil {
+	s.Log.Info("execução iniciada", "projeto", j.Project, "id", j.ID)
+	if err := s.announce(ctx, j.org, j.Project, j.about, *j.StartedAt, inProgress); err != nil {
 		s.Log.Warn("check não atualizado", "erro", err)
 	}
-	release, canceled, err := s.perform(ctx, org, run, about)
+	release, canceled, err := s.perform(ctx, j)
 
 	status, message := api.RunDone, ""
 	switch {
@@ -195,23 +249,14 @@ func (s *Server) runNext(ctx context.Context) (bool, error) {
 	case err != nil:
 		status, message = api.RunFailed, clean(err.Error())
 	}
-	s.Log.Info("execução encerrada", "projeto", run.Project, "id", run.ID, "estado", status)
-	ctx = context.WithoutCancel(ctx)
-	if release == nil {
-		// Sem relatório, o check ficaria para sempre em andamento. O motivo fica no log do servidor.
-		if err := s.announce(ctx, org, run.Project, about, time.Now(), githubapp.Check{Status: "completed", Conclusion: "failure",
-			Title: "Não foi possível testar", Summary: "A execução " + run.ID + " terminou sem resultado. Isso não aprova nem reprova a versão."}); err != nil {
-			s.Log.Warn("check não atualizado", "erro", err)
-		}
-	}
-	_, err = s.store.db.Exec(ctx, `update runs set status = $2, error = $3, release_id = $4, finished_at = now() where id = $1`,
-		run.ID, string(status), message, release)
-	return true, err
+	s.Log.Info("execução encerrada", "projeto", j.Project, "id", j.ID, "estado", status)
+	return true, s.endRuns(context.WithoutCancel(ctx), `update runs set status = $2, error = $3, release_id = $4, finished_at = now() where id = $1`,
+		j.ID, string(status), message, release)
 }
 
 // perform roda o motor e guarda o relatório como se ele tivesse chegado pela API.
-func (s *Server) perform(ctx context.Context, org int64, run api.Run, about report.Context) (release *string, canceled bool, err error) {
-	dir := s.runDir(run.ID)
+func (s *Server) perform(ctx context.Context, j job) (release *string, canceled bool, err error) {
+	dir := s.runDir(j.ID)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, false, err
 	}
@@ -226,13 +271,13 @@ func (s *Server) perform(ctx context.Context, org int64, run api.Run, about repo
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stopped := make(chan bool, 1)
-	go func() { stopped <- s.watch(ctx, run.ID, cancel) }()
+	go func() { stopped <- s.watch(ctx, j.ID, cancel) }()
 	defer func() {
 		cancel()
 		canceled = <-stopped
 	}()
 
-	cfg, err := config.Load(s.projects[runnable{org, run.Project}], overrides(run.RunRequest))
+	cfg, err := config.Load(s.projects[runnable{j.org, j.Project}], overrides(j.RunRequest))
 	if err != nil {
 		return nil, false, err
 	}
@@ -241,7 +286,7 @@ func (s *Server) perform(ctx context.Context, org int64, run api.Run, about repo
 	}
 	// Um hook de setup escreve direto no registro; ele é mascarado assim que a execução termina.
 	defer func() { runner.Sanitizer(cfg).File(log.Name()) }()
-	rep, err := runner.Run(ctx, runner.Options{Config: cfg, OutDir: out, Log: log, Tool: s.Tool, Context: about})
+	rep, err := runner.Run(ctx, runner.Options{Config: cfg, OutDir: out, Log: log, Tool: s.Tool, Context: j.about})
 	if err != nil {
 		fmt.Fprintf(log, "erro: %v\n", err)
 		return nil, false, err
@@ -250,7 +295,7 @@ func (s *Server) perform(ctx context.Context, org int64, run api.Run, about repo
 	if !cfg.Privacy.SendEvidence {
 		rep = rep.WithoutEvidence()
 	}
-	got, err := s.save(ctx, org, rep)
+	got, err := s.save(ctx, j.org, rep)
 	if err != nil {
 		return nil, false, err
 	}
@@ -259,7 +304,7 @@ func (s *Server) perform(ctx context.Context, org int64, run api.Run, about repo
 		if err != nil {
 			continue // o relatório já diz o que aconteceu; faltar um arquivo não o invalida
 		}
-		err = s.storeEvidence(ctx, org, got.Release.ID, name, io.LimitReader(f, api.MaxEvidence))
+		err = s.storeEvidence(ctx, j.org, got.Release.ID, name, io.LimitReader(f, api.MaxEvidence))
 		f.Close()
 		if err != nil {
 			return &got.Release.ID, false, err

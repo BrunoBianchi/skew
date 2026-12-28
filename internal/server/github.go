@@ -228,16 +228,18 @@ func linked(ctx context.Context, tx pgx.Tx, org int64, project string, about rep
 	return id, err
 }
 
-// announce anota um estado no check do commit, se o projeto estiver ligado a um repositório.
-func (s *Server) announce(ctx context.Context, org int64, project string, about report.Context, at time.Time, c githubapp.Check) error {
+// mark anota um estado no check do commit testado, se o projeto estiver ligado a um repositório.
+func (s *Server) mark(ctx context.Context, tx pgx.Tx, org int64, project string, about report.Context, at time.Time, c githubapp.Check) error {
+	repo, err := linked(ctx, tx, org, project, about)
+	if err != nil || repo == 0 {
+		return err
+	}
 	c.SHA, c.DetailsURL = about.Commit, about.RunURL
-	err := s.store.tx(ctx, func(tx pgx.Tx) error {
-		repo, err := linked(ctx, tx, org, project, about)
-		if err != nil || repo == 0 {
-			return err
-		}
-		return s.setCheck(ctx, tx, repo, at, c)
-	})
+	return s.setCheck(ctx, tx, repo, at, c)
+}
+
+func (s *Server) announce(ctx context.Context, org int64, project string, about report.Context, at time.Time, c githubapp.Check) error {
+	err := s.store.tx(ctx, func(tx pgx.Tx) error { return s.mark(ctx, tx, org, project, about, at, c) })
 	if err == nil {
 		wake(s.checks)
 	}
@@ -263,15 +265,11 @@ func (s *Server) started(w http.ResponseWriter, r *http.Request, who *principal)
 
 // concludeCheck leva o resultado ao commit que foi testado, e só a ele.
 func (s *Server) concludeCheck(ctx context.Context, tx pgx.Tx, org int64, id string, rep *report.Report) error {
-	repo, err := linked(ctx, tx, org, rep.Project, rep.Context)
-	if err != nil || repo == 0 {
-		return err
-	}
-	return s.setCheck(ctx, tx, repo, rep.StartedAt, s.checkFor(id, rep))
+	return s.mark(ctx, tx, org, rep.Project, rep.Context, rep.StartedAt, s.checkFor(id, rep))
 }
 
 func (s *Server) checkFor(id string, rep *report.Report) githubapp.Check {
-	c := githubapp.Check{SHA: rep.Context.Commit, Status: "completed", Conclusion: "failure", DetailsURL: rep.Context.RunURL}
+	c := githubapp.Check{Status: "completed", Conclusion: "failure"}
 	note := rep.Note()
 	switch {
 	case rep.Approved && rep.Partial:
@@ -303,31 +301,34 @@ func truncate(s string, max int) string {
 
 // syncCheck leva ao GitHub um estado pendente. A linha fica reservada por alguns minutos, sem segurar uma
 // transação enquanto a chamada acontece.
+//
+// Um check concluído não é reaberto: se o teste vai se repetir, a reserva já troca o check atual por um novo, e o resultado
+// anterior continua no histórico do commit. Isso é gravado antes da chamada, porque a resposta dela pode se perder.
 func (s *Server) syncCheck(ctx context.Context) (bool, error) {
 	var repo githubapp.Repository
 	var c githubapp.Check
-	var id *int64
-	var revision int64
+	var id, previous, revision int64
 	var attempts int
-	err := s.store.db.QueryRow(ctx, `update github_checks c set attempts = attempts + 1, next_attempt_at = now() + interval '3 minutes'
+	err := s.store.db.QueryRow(ctx, `update github_checks c set attempts = attempts + 1, next_attempt_at = now() + interval '3 minutes',
+			previous_id = case when c.closed and c.status <> 'completed' then c.check_run_id else c.previous_id end,
+			check_run_id = case when c.closed and c.status <> 'completed' then null else c.check_run_id end,
+			closed = c.closed and c.status = 'completed'
 		from github_repositories r
 		where r.id = c.repository_id and (c.repository_id, c.sha) = (
 			select c.repository_id, c.sha from github_checks c join github_repositories r on r.id = c.repository_id
 			where c.synced < c.revision and c.next_attempt_at <= now() and c.attempts < $1 and r.active
 			order by c.next_attempt_at limit 1 for update of c skip locked)
-		returning r.id, r.full_name, r.installation_id, c.sha, c.status, c.conclusion, c.title, c.summary, c.details_url, c.check_run_id, c.revision, c.attempts`,
-		maxAttempts).Scan(&repo.ID, &repo.FullName, &repo.Installation, &c.SHA, &c.Status, &c.Conclusion, &c.Title, &c.Summary, &c.DetailsURL, &id, &revision, &attempts)
+		returning r.id, r.full_name, r.installation_id, c.sha, c.status, c.conclusion, c.title, c.summary, c.details_url,
+			coalesce(c.check_run_id, 0), c.previous_id, c.revision, c.attempts`, maxAttempts).
+		Scan(&repo.ID, &repo.FullName, &repo.Installation, &c.SHA, &c.Status, &c.Conclusion, &c.Title, &c.Summary, &c.DetailsURL,
+			&id, &previous, &revision, &attempts)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	var known int64
-	if id != nil {
-		known = *id
-	}
-	written, callErr := s.GitHub.WriteCheck(ctx, repo, known, c, attempts > 1)
+	written, callErr := s.GitHub.WriteCheck(ctx, repo, id, previous, c)
 	if callErr != nil {
 		// 1, 2, 4… minutos, até uma hora.
 		delay := min(time.Minute<<(attempts-1), time.Hour)
@@ -336,8 +337,8 @@ func (s *Server) syncCheck(ctx context.Context) (bool, error) {
 		return true, errors.Join(fmt.Errorf("%s, tentativa %d: %w", repo.FullName, attempts, callErr), err)
 	}
 	// Se o estado mudou durante a chamada, revision passou de synced e a linha volta para a fila.
-	_, err = s.store.db.Exec(ctx, `update github_checks set check_run_id = $3, synced = $4, last_error = '',
+	_, err = s.store.db.Exec(ctx, `update github_checks set check_run_id = $3, closed = $4, synced = $5, last_error = '',
 			attempts = 0, next_attempt_at = now()
-		where repository_id = $1 and sha = $2`, repo.ID, c.SHA, written, revision)
+		where repository_id = $1 and sha = $2`, repo.ID, c.SHA, written, c.Status == "completed", revision)
 	return true, err
 }
