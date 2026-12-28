@@ -158,10 +158,17 @@ jobs:
   # A action precisa reprovar o exemplo quebrado, aqui com imagens Docker.
   action-docker:
     runs-on: ubuntu-latest
+    services:
+      registro:
+        image: registry:2
+        ports: ['5000:5000']
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
       - uses: actions/setup-node@v6
         with:
           node-version: '22'
@@ -187,6 +194,10 @@ jobs:
           name: exemplo-docker
           path: ${{ runner.temp }}/baixado
       - run: test -f "$RUNNER_TEMP/baixado/report.json"
+      - run: go test ./e2e -run TestCompareByDigest -count=1 -v
+        env:
+          RELEASELAB_E2E: '1'
+          RELEASELAB_TEST_REGISTRY: localhost:5000
 
   # O caminho que outros repositórios usam, com a versão A baixada do GitHub.
   workflow-reutilizavel:

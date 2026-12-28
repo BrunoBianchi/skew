@@ -17,6 +17,7 @@ dependem umas das outras: rode-as ao mesmo tempo.
 | qualquer `.go` | `gofmt -l .` (não pode listar nada), `go vet ./...`, `go test -race ./...` |
 | `internal/server`, `internal/api`, `cmd/releaselab-api` | também os testes com banco, abaixo |
 | motor, proxy, fixture ou exemplos | também os testes de ponta a ponta, abaixo |
+| `README.md`, `docs/`, textos do plugin | `go test ./docs`: campos, rotas, entradas, exemplos em YAML e links |
 | `internal/api`, `internal/report` | `UPDATE=1 go test ./sdk` e confira o diff dos tipos gerados |
 | `sdk/node` | `cd sdk/node && node --test` |
 | `sdk/python` | `cd sdk/python && python -m mypy && PYTHONPATH=. python -m pytest -q tests` |
@@ -49,6 +50,11 @@ Precisam de navegador. Prepare uma vez:
 
 ```sh
 RELEASELAB_E2E=1 go test ./e2e -count=1                       # use -run para uma parte só
+
+docker run --rm -d --name registro -p 127.0.0.1:5000:5000 registry:2
+RELEASELAB_E2E=1 RELEASELAB_TEST_REGISTRY=localhost:5000 go test ./e2e -run TestCompareByDigest
+docker stop registro
+
 go build -o bin/ ./cmd/releaselab
 (cd agent && RELEASELAB_BIN=$PWD/../bin/releaselab uv run pytest -q tests/test_engine.py)
 ```
