@@ -52,12 +52,15 @@ liga. A skill `check-changes` diz qual rodar para cada mudança e como preparar 
 
 | Mudança | Acompanha |
 |---|---|
-| campo do `releaselab.yml` | `docs/CONFIGURACAO.md` e `agent/skills/transition-test/references/config.md`; um teste confere |
+| campo do `releaselab.yml` | `docs/CONFIGURACAO.md` e `agent/skills/transition-test/references/config.md` |
 | relatório ou resposta da API | `UPDATE=1 go test ./sdk`; `schemaVersion`, se um leitor antigo não entender mais |
-| entrada de `action.yml` ou `transition.yml` | `internal/scaffold`, que escreve esses arquivos no projeto de quem usa, e `docs/GITHUB.md` |
+| rota do servidor | `docs/SERVIDOR.md` e os clientes de Node e de Python |
+| entrada de `action.yml` ou `transition.yml` | `docs/GITHUB.md` e, se o instalador a usa, `internal/scaffold` |
 | comando, opção ou código de saída | `README.md`, `docs/` e as skills do plugin |
 | padrão de version skew | skill `add-skew-pattern` |
 | dependência do agente | `agent/requirements.txt`, com o comando que está no topo dele |
+
+Os testes de `docs/` reprovam um campo, uma rota ou uma entrada sem descrição, e um exemplo em YAML que o comando recusaria.
 
 ## Estilo
 

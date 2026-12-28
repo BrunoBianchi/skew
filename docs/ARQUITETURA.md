@@ -85,7 +85,8 @@ equipe: ela o faz depender do teste com `needs`, e o ReleaseLab nunca recebe cre
 
 O plano original sugeria Node.js + TypeScript. Em Go, o runner vira um binário único que não disputa
 dependências com o projeto testado, e a biblioteca padrão já cobre proxy reverso, processos, concorrência
-e templates HTML. A única dependência externa é o leitor de YAML.
+e templates HTML. São três dependências diretas: o leitor de YAML, o SDK oficial do MCP e, só no servidor, o driver
+do PostgreSQL.
 
 ### 2. O proxy fica fora do navegador
 
@@ -169,8 +170,11 @@ deve mostrar; um processo separado leva isso ao GitHub, com novas tentativas. Se
 GitHub cair, o resultado que chega do CI cria o check que faltava.
 
 O check fica no commit exato que foi testado. Commit novo é check novo, pendente: aprovação não passa de um para
-o outro. O vínculo entre repositório e projeto é feito por quem opera o servidor, na linha de comando, para que
-uma organização não possa publicar no repositório de outra.
+o outro. Repetir o teste no mesmo commit também cria um check, em vez de reabrir o que terminou, e o histórico fica
+no GitHub. Uma execução que acaba sem relatório fecha o check como falha, mesmo se o servidor caiu no meio dela.
+
+O vínculo entre repositório e projeto é feito por quem opera o servidor, na linha de comando, para que uma
+organização não possa publicar no repositório de outra.
 
 ### 14. O motor julga, o agente aconselha
 
@@ -178,9 +182,9 @@ O veredito sai de regras fixas. O agente lê o relatório pronto e devolve uma e
 correção; nada do que ele escreve muda o veredito, o código de saída ou o check. Uma correção só é chamada de
 verificada quando o motor roda de novo com ela aplicada em uma cópia e o cenário passa.
 
-É opcional, usa a chave de API de quem o liga e só enxerga arquivos versionados e evidência mascarada. O que vem
-do projeto (código, mensagens de erro, respostas da aplicação) é tratado como dado, porque um pull request pode
-trazer instruções escondidas.
+É opcional, usa a chave de API de quem o liga e só enxerga evidência mascarada e o código das duas versões, sem o
+que o git ignora e sem arquivos de segredo. O que vem do projeto (código, mensagens de erro, respostas da
+aplicação) é tratado como dado, porque um pull request pode trazer instruções escondidas.
 
 ### 15. Uma base de conhecimento, dois leitores
 
@@ -236,6 +240,9 @@ Um teste verde que nunca trocou de versão não conta como aprovação.
 
 Um cenário com `critical: false` aparece no relatório, mas não reprova.
 
+Uma execução que deixou de fora um cenário ou um controle, como a do perfil `quick`, é **parcial**. Ela serve para
+quem está programando; no servidor, não satisfaz o gate, e o check fica neutro.
+
 ## Evidências
 
 O proxy registra método, caminho, status, versão que atendeu e tipo de recurso. O SDK acrescenta erros de
@@ -248,9 +255,10 @@ aparece nos controles. É uma correlação, e o relatório diz isso; não é uma
 
 - Proxy e API de controle escutam só em `127.0.0.1`; a API exige um token por execução.
 - Cookies e cabeçalhos de autorização nunca são gravados. Corpos JSON só são guardados em escritas ou
-  erros, limitados em tamanho e com campos sensíveis mascarados.
-- **Trace e screenshots não passam por essa máscara.** Use dados sintéticos.
-- Tokens do GitHub, do Actions e do servidor são removidos do ambiente de builds, servidores, hooks e testes.
+  erros, limitados em tamanho e com campos sensíveis mascarados. Os registros em texto passam pela mesma máscara.
+- **Trace e screenshots não passam por ela.** Use dados sintéticos.
+- Tokens do GitHub, do Actions, do servidor e de provedores de IA são removidos do ambiente de builds, servidores,
+  hooks e testes.
 - O workflow usa `pull_request`, nunca `pull_request_target`: código de fork não vê segredos.
 - `releaselab.yml` executa comandos. Trate-o como código.
 
@@ -268,7 +276,8 @@ No servidor:
 
 No agente:
 
-- As ferramentas só leem, e só arquivos que o git versiona: um `.env` ignorado não existe para ele.
+- As ferramentas só leem, dentro do projeto. O que o git ignora e os arquivos de segredo, como `.env` e chaves
+  privadas, não existem para elas.
 - A correção proposta vira um arquivo `.patch`; aplicá-la no projeto é decisão de uma pessoa.
 - No CI, roda em um job separado do que executa o código do pull request, porque é o único com a chave de API.
 
@@ -288,8 +297,11 @@ cmd/releaselab/        comando: run, github, hooks, mcp, gate, sync e os demais
 cmd/releaselab-api/    servidor: serve, token, github
 internal/config/       YAML, padrões e validação
 internal/gitsource/    resolução de refs e worktrees
+internal/ci/           o que o GitHub Actions informa sobre a execução
 internal/launcher/     drivers docker, comando, estático e url
-internal/proxy/        proxy com troca de versão e linha do tempo
+internal/childenv/     ambiente dos processos do projeto, sem segredos
+internal/proxy/        proxy com troca de versão
+internal/timeline/     linha do tempo de requisições e eventos
 internal/sanitize/     máscara de dados sensíveis
 internal/control/      API usada pelo SDK
 internal/playwright/   execução do teste em Node ou Python e leitura do resultado
@@ -298,13 +310,16 @@ internal/verdict/      regras de classificação
 internal/report/       JSON, HTML, JUnit e Markdown
 internal/scaffold/     detecta o projeto e gera configuração, teste e workflow
 internal/installer/    branch e pull request com a automação
-internal/githubapi/    chamadas ao GitHub: releases, deploys, pull requests e checks
+internal/githubapi/    chamadas ao GitHub: releases, deploys e pull requests
+internal/githubapp/    GitHub App: assinatura, token por repositório e checks
+internal/api/          contrato HTTP; dele saem os tipos de Python e de TypeScript
 internal/mcpserver/    ferramentas para agentes de programação
 internal/upload/       envio opcional do resultado ao servidor, com fila local
 internal/server/       API, PostgreSQL, evidências, fila de execuções, webhook e checks
 sdk/node/              pacote npm: comando, fixture e cliente
 sdk/python/            pacote pip: comando, fixture e cliente
 agent/                 plugin do Claude Code (skills, agents) e pacote releaselab-agent (LangGraph, RAG)
+.claude/               skills e subagente para quem muda este repositório
 deploy/                imagem e Compose do servidor
 examples/              aplicações que quebram de propósito, e suas correções
 ```
@@ -320,7 +335,6 @@ examples/              aplicações que quebram de propósito, e suas correçõe
 
 ## O que não faz parte desta etapa
 
-O painel visual. Ele tem um mock em aprovação e será um cliente da API como os outros: tudo o que o mock
-mostra já sai de `/v1/overview`, `/v1/projects` e `/v1/releases`. Ficam fora, como no plano, um editor de
-jornadas, a execução de código de terceiros na nuvem e outras integrações (GitLab, Slack, Jira, Kubernetes); em
-qualquer CI, o comando e o código de saída já bastam.
+O painel visual, que será um cliente da API como os outros: o que ele precisa já sai de `/v1/overview`, `/v1/projects` e
+`/v1/releases`. Ficam fora, como no plano, um editor de jornadas, a execução de código de terceiros na nuvem, avisos por
+webhook e outras integrações (GitLab, Slack, Jira, Kubernetes); em qualquer CI, o comando e o código de saída já bastam.

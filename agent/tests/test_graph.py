@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import stat
 from pathlib import Path
 from typing import Any
 
 import pytest
+from langchain_core.messages import AIMessage
 from langgraph.graph import START, StateGraph
 
 from conftest import FIX, Project, Scripted, answer, call, commit, proposal, report, settings
@@ -178,6 +180,24 @@ def test_runs_inside_another_graph(project: Project) -> None:
     s = settings(answer(), proposal())
     out: dict[str, Any] = parent.compile().invoke({"config": project.config}, context=s)  # type: ignore[assignment]
     assert "body.quantidade" in out["patch"] and json.dumps(out["files"])
+
+
+def test_the_readme_example_runs(
+    project: Project, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    text = (Path(__file__).parents[1] / "README.md").read_text("utf-8")
+    [example] = [block for block in re.findall(r"^```python\n(.*?)^```", text, re.M | re.S) if "create_agent" in block]
+    explains, asks = (answer(), proposal()), (call("diagnose_release"), AIMessage("A causa é o campo renomeado."))
+    models = iter(Scripted(replies=list(replies)) for replies in (explains, asks, explains, explains))
+    monkeypatch.setattr("releaselab_agent.model.init_chat_model", lambda *_, **__: next(models))
+    monkeypatch.chdir(project.root)
+
+    names: dict[str, Any] = {}
+    exec(example, names)  # noqa: S102 - é o texto do nosso README
+    assert capsys.readouterr().out.count("B exige quantity") == 2
+
+    out = names["supervisor"].invoke({"messages": [("user", "Por que o teste falhou?")]})
+    assert "B exige quantity" in out["messages"][-2].content
 
 
 def test_the_state_can_be_saved(project: Project) -> None:

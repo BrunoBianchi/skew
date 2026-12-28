@@ -38,5 +38,5 @@ Quem instala a App é um administrador do repositório. Ao reinstalar, execute `
 ## Executar no próprio servidor
 
 Só para projetos que quem administra o servidor declarou com `--project org=/caminho/releaselab.yml`. Declarar um
-projeto é confiar em todos que podem enviar código àquele repositório, porque o código é executado ali. Pull requests
-de forks nunca são executados no servidor.
+projeto é confiar em todos que podem enviar código àquele repositório, porque o código é executado ali. Um pull request
+de fork não entra na fila; não peça o commit dele pelo SHA.

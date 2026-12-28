@@ -109,15 +109,23 @@ O provedor do modelo recebe o relatório do cenário, o `releaselab.yml`, o test
 ## Dentro de outro agente
 
 ```python
-from releaselab_agent import Settings, build, diagnose, diagnose_release
+from langchain.agents import create_agent
+from langgraph.graph import START, StateGraph
+from releaselab_agent import Settings, State, build, chat_model, diagnose, diagnose_release
 
-result = diagnose("releaselab.yml")  # de um script
-print(result.diagnosis.summary, result.patch)
+# De um script.
+result = diagnose("releaselab.yml")
+print(result.markdown)
 
-agent = create_agent(model, tools=[diagnose_release])  # como ferramenta de um supervisor do LangChain
+# Como ferramenta de um supervisor do LangChain.
+supervisor = create_agent(chat_model(), tools=[diagnose_release])
 
-graph.add_node("releaselab", build())  # como etapa de outro grafo do LangGraph
-graph.compile().invoke({"config": "releaselab.yml"}, context=Settings())
+# Como etapa de outro grafo do LangGraph.
+graph = StateGraph(State, Settings)
+graph.add_node("releaselab", build())
+graph.add_edge(START, "releaselab")
+state = graph.compile().invoke({"config": "releaselab.yml"}, context=Settings())
+print(state["diagnosis"]["summary"], state["patch"])
 ```
 
 ## Testes e avaliação
