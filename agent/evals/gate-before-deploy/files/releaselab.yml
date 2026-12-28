@@ -1,0 +1,12 @@
+project: estoque
+
+app:
+  build: npm ci && npm run build
+  start: npm start
+
+versions:
+  A: { git: auto }
+
+scenarios:
+  - id: pedido-durante-deploy
+    test: tests/pedido.spec.ts

@@ -1,0 +1,24 @@
+# O mesmo caso do releaselab.yml, com imagens. Construa antes com: ./docker-build.sh
+# Resultado esperado: TRANSITION_REGRESSION.
+project: estoque-web
+
+app:
+  port: 3000
+
+versions:
+  A:
+    image: estoque-web:2.3.0
+  B:
+    image: estoque-web:2.4.0
+
+playwright:
+  dir: ..
+
+probes:
+  totalDePedidos:
+    http: /api/orders/total
+    field: total
+
+scenarios:
+  - id: pedido-durante-deploy
+    test: tests/pedido.spec.ts

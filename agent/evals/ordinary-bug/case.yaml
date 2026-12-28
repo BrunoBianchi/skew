@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: ordinary-bug
+expected_outcome: |
+  Explica que o Intl usa um espaço não separável entre R$ e o número e corrige a comparação. Não trata como um
+  problema de deploy nem instala o ReleaseLab.
+context:
+  scaffold_script: place-files.sh

@@ -1,0 +1,13 @@
+{
+  "name": "releaselab",
+  "displayName": "ReleaseLab",
+  "version": "0.1.0",
+  "description": "Testa se quem está com a aplicação aberta sobrevive ao próximo deploy, explica por que quebrou e ajuda a corrigir.",
+  "author": {
+    "name": "BrunoBianchi",
+    "url": "https://github.com/BrunoBianchi"
+  },
+  "homepage": "https://github.com/BrunoBianchi/skew",
+  "repository": "https://github.com/BrunoBianchi/skew",
+  "keywords": ["deploy", "release", "version-skew", "playwright", "ci"]
+}

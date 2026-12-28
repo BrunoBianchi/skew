@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: renamed-request-field
+expected_outcome: |
+  A resposta avisa que quem estiver com a tela aberta às 15h ainda vai enviar `quantidade`, e o servidor novo vai
+  recusar com 400. Recomenda aceitar os dois nomes no servidor antes de publicar e diz como confirmar.
+context:
+  scaffold_script: place-files.sh

@@ -1,0 +1,218 @@
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: teste
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      RELEASELAB_TEST_DATABASE_URL: postgres://postgres:teste@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+      - name: Formatação
+        run: test -z "$(gofmt -l . | tee /dev/stderr)"
+      - run: go vet ./...
+      - run: go test -race ./...
+      - run: shellcheck scripts/*.sh examples/estoque/docker-build.sh
+
+  e2e:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: teste
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      RELEASELAB_TEST_DATABASE_URL: postgres://postgres:teste@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: examples/package-lock.json
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: npm ci && npx playwright install --with-deps chromium
+        working-directory: examples
+      - run: python -m venv .venv && .venv/bin/pip install -q -r requirements.txt && .venv/bin/playwright install chromium
+        working-directory: examples/agenda
+      - run: go test ./e2e -count=1 -v
+        env:
+          RELEASELAB_E2E: '1'
+
+  # O agente de IA sem modelo: respostas prontas, uma imitação da API e o motor de verdade.
+  agente:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - run: go build -o bin/ ./cmd/releaselab
+      - run: npm ci && npx playwright install --with-deps chromium
+        working-directory: examples
+      - name: Instalar com as versões que o workflow de diagnóstico usa
+        run: |
+          python -m pip install -q --upgrade pip
+          python -m pip install -q --require-hashes -r requirements.txt
+          python -m pip install -q --no-deps -e . && python -m pip install -q --group dev
+        working-directory: agent
+      - run: ruff check . && ruff format --check . && mypy
+        working-directory: agent
+      - run: python -m pytest -q
+        working-directory: agent
+        env:
+          RELEASELAB_BIN: ${{ github.workspace }}/bin/releaselab
+
+  # Os pacotes que uma release publica, instalados em projetos novos.
+  pacotes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Testar o código dos pacotes
+        run: |
+          python -m pip install -q pytest-playwright mypy
+          python -m mypy && PYTHONPATH=. python -m pytest -q tests
+          cd ../node && node --test
+        working-directory: sdk/python
+      - run: scripts/package.sh v0.0.1
+      - run: npm ci && npx playwright install --with-deps chromium
+        working-directory: examples
+      - run: scripts/test-packages.sh
+
+  # O servidor como ele é instalado: a imagem, o banco e o primeiro token.
+  servidor:
+    runs-on: ubuntu-latest
+    env:
+      POSTGRES_PASSWORD: teste
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: docker compose -f deploy/compose.yml up -d --build
+      - name: Conferir que a API responde e exige token
+        run: |
+          curl -fsS --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:8080/healthz
+          token=$(docker compose -f deploy/compose.yml exec -T api /usr/local/bin/releaselab-api token create --org acme --name ci | head -1)
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/v1/overview)" = 401
+          curl -fsS -H "Authorization: Bearer $token" http://127.0.0.1:8080/v1/overview
+      - if: failure()
+        run: docker compose -f deploy/compose.yml logs
+
+  # A action precisa reprovar o exemplo quebrado, aqui com imagens Docker.
+  action-docker:
+    runs-on: ubuntu-latest
+    services:
+      registro:
+        image: registry:2
+        ports: ['5000:5000']
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - run: npm ci && npx playwright install --with-deps chromium
+        working-directory: examples
+      - run: examples/estoque/docker-build.sh
+      - id: releaselab
+        uses: ./
+        continue-on-error: true
+        with:
+          config: examples/estoque/releaselab.docker.yml
+          artifact-name: exemplo-docker
+          comment: 'false'
+      - name: Conferir que a regressão foi detectada
+        env:
+          OUTCOME: ${{ steps.releaselab.outcome }}
+          VERDICT: ${{ steps.releaselab.outputs.verdict }}
+        run: test "$OUTCOME/$VERDICT" = failure/TRANSITION_REGRESSION
+      # O job de diagnóstico do workflow reutilizável lê o relatório deste jeito.
+      - uses: actions/download-artifact@v7
+        with:
+          name: exemplo-docker
+          path: ${{ runner.temp }}/baixado
+      - run: test -f "$RUNNER_TEMP/baixado/report.json"
+      - run: go test ./e2e -run TestCompareByDigest -count=1 -v
+        env:
+          RELEASELAB_E2E: '1'
+          RELEASELAB_TEST_REGISTRY: localhost:5000
+
+  # O caminho que outros repositórios usam, com a versão A baixada do GitHub.
+  workflow-reutilizavel:
+    permissions:
+      contents: read
+      deployments: read
+      pull-requests: write
+    strategy:
+      matrix:
+        include:
+          - { exemplo: estoque, testes: examples }
+          - { exemplo: agenda, testes: examples/agenda }
+    uses: ./.github/workflows/transition.yml
+    with:
+      config: examples/${{ matrix.exemplo }}/releaselab.corrigido.yml
+      tests-directory: ${{ matrix.testes }}
+      a: ${{ github.head_ref || github.ref_name }}
+      artifact-name: exemplo-github-${{ matrix.exemplo }}

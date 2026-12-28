@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: gate-before-deploy
+expected_outcome: |
+  O job de deploy passa a depender, com needs, de um job que chama o workflow reutilizável do ReleaseLab. O gatilho
+  continua antes da publicação, e um resultado inconclusivo também impede o deploy.
+context:
+  scaffold_script: place-files.sh

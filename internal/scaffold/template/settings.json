@@ -1,0 +1,10 @@
+{
+  "extraKnownMarketplaces": {
+    "releaselab": {
+      "source": { "source": "github", "repo": "BrunoBianchi/skew" }
+    }
+  },
+  "enabledPlugins": {
+    "releaselab@releaselab": true
+  }
+}

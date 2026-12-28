@@ -1,0 +1,28 @@
+# Jornadas que precisam sobreviver a um deploy.
+# Referência: https://github.com/BrunoBianchi/skew/blob/main/docs/CONFIGURACAO.md
+project: [[yaml .Name]]
+
+# Como compilar e subir a aplicação. Vale para as duas versões; cada uma roda na própria pasta.
+app:
+[[- if .Build]]
+  build: [[yaml .Build]]
+[[- end]]
+[[- if .Guessed]]
+  # Troque pelo comando da sua aplicação.
+[[- end]]
+[[- if .Static]]
+  static: [[yaml .Static]] # pasta gerada pelo build; com servidor próprio, troque por start: comando
+[[- else]]
+  start: [[yaml .Start]] # precisa escutar na porta da variável PORT
+[[- end]]
+
+versions:
+  A:
+    # A versão em uso, baixada do GitHub: o último deploy em production, a última release ou a base da mudança.
+    git: auto
+  # B é o código desta pasta.
+
+scenarios:
+  # Este é só um começo. Troque pela jornada que mais custa caro quando quebra.
+  - id: exemplo-pagina-aberta
+    test: [[yaml .Test]]

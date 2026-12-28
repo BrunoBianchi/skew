@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: writes-transition-test
+expected_outcome: |
+  Cria releaselab.yml com as versões A (v1) e B (v2) e um teste que preenche a quantidade, chama
+  release.switchTo('B') e só então clica em Salvar, sem recarregar a página, e confere a mensagem de sucesso.
+context:
+  scaffold_script: place-files.sh

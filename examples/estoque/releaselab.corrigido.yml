@@ -1,0 +1,24 @@
+# Correção: a versão nova aceita os dois nomes enquanto houver abas antigas.
+# Resultado esperado: PASS.
+project: estoque-web
+
+app:
+  start: node server.js
+
+versions:
+  A:
+    path: v1
+  B:
+    path: v2-corrigida
+
+playwright:
+  dir: ..
+
+probes:
+  totalDePedidos:
+    http: /api/orders/total
+    field: total
+
+scenarios:
+  - id: pedido-durante-deploy
+    test: tests/pedido.spec.ts

@@ -1,0 +1,65 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "releaselab-agent"
+version = "0.1.0"
+description = "Explica por que um teste de transição do ReleaseLab falhou e propõe a correção."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  "langchain>=1.7,<2",
+  "langchain-anthropic>=1.9.3,<2",
+  "langchain-core>=1.9,<2",
+  "langchain-text-splitters>=1.2,<2",
+  "langgraph>=1.3,<2",
+  "pydantic>=2.12,<3",
+  "pyyaml>=6",
+]
+
+[project.optional-dependencies]
+embeddings = ["numpy>=2"] # e o pacote do provedor escolhido, como langchain-openai
+
+[project.scripts]
+releaselab-agent = "releaselab_agent.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/BrunoBianchi/skew"
+
+[dependency-groups]
+dev = ["markdown-it-py>=4", "mypy>=1.18", "numpy>=2", "pytest>=9", "ruff>=0.14", "types-pyyaml"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/releaselab_agent"]
+
+# As mesmas instruções e a mesma base de conhecimento que o Claude Code usa como plugin.
+[tool.hatch.build.targets.wheel.force-include]
+"agents" = "releaselab_agent/agents"
+"skills" = "releaselab_agent/skills"
+
+[tool.hatch.build.targets.sdist]
+include = ["src", "agents", "skills", "README.md"]
+
+[tool.mypy]
+strict = true
+warn_return_any = false # o relatório é JSON
+packages = ["releaselab_agent"]
+mypy_path = "src"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S", "SIM", "RUF"]
+ignore = [
+  "RUF001", "RUF002", "RUF003", # travessão e aspas em textos em português
+  "S603", "S607", # os comandos executados são git e releaselab, com argumentos em lista
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101", "S105", "S106"]

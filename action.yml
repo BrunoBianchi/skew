@@ -1,0 +1,113 @@
+name: ReleaseLab
+description: Testa se quem está usando a aplicação sobrevive ao próximo deploy.
+branding:
+  icon: shuffle
+  color: red
+
+inputs:
+  config:
+    description: Caminho do releaselab.yml, relativo à raiz do repositório.
+    default: releaselab.yml
+  a:
+    description: "Ref git da versão A: branch, tag, SHA, auto, deployed, latest-release ou base. Vazio usa a configuração."
+    default: ''
+  b:
+    description: Ref git da versão B. Vazio usa a configuração (por padrão, o código do checkout).
+    default: ''
+  image-a:
+    description: Imagem Docker da versão A.
+    default: ''
+  image-b:
+    description: Imagem Docker da versão B.
+    default: ''
+  profile:
+    description: Perfil de execução, como quick ou release. Vazio executa o que a configuração pede.
+    default: ''
+  scenario:
+    description: Executa só este cenário.
+    default: ''
+  repeat:
+    description: Repetições de cada transição.
+    default: ''
+  comment:
+    description: Comenta o resultado no pull request. Exige a permissão pull-requests write.
+    default: 'true'
+  artifact-name:
+    description: Nome do artefato com o relatório. Use nomes diferentes para execuções no mesmo workflow.
+    default: releaselab
+  github-token:
+    description: Token usado para baixar versões e comentar. Para reconhecer a versão em produção, precisa de deployments read.
+    default: ${{ github.token }}
+  server-url:
+    description: Endereço do servidor do ReleaseLab. Vazio não envia nada.
+    default: ''
+  server-token:
+    description: Token de escrita do servidor. Sem ele, nada é enviado.
+    default: ''
+
+outputs:
+  verdict:
+    description: PASS, FAIL, TRANSITION_REGRESSION, FLAKY, INCONCLUSIVE ou ERROR.
+    value: ${{ steps.run.outputs.verdict }}
+  approved:
+    description: true só quando a entrega está liberada.
+    value: ${{ steps.run.outputs.approved }}
+  report:
+    description: Pasta do relatório no runner.
+    value: ${{ steps.run.outputs.report }}
+
+runs:
+  using: composite
+  steps:
+    - name: Instalar o ReleaseLab
+      shell: bash
+      env:
+        ACTION_REF: ${{ github.action_ref }}
+        ACTION_REPOSITORY: ${{ github.action_repository }}
+      run: '"$GITHUB_ACTION_PATH/scripts/install.sh" "$RUNNER_TEMP/releaselab-bin"'
+
+    - name: Testar a transição
+      id: run
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        CONFIG: ${{ inputs.config }}
+        REF_A: ${{ inputs.a }}
+        REF_B: ${{ inputs.b }}
+        IMAGE_A: ${{ inputs.image-a }}
+        IMAGE_B: ${{ inputs.image-b }}
+        PROFILE: ${{ inputs.profile }}
+        SCENARIO: ${{ inputs.scenario }}
+        REPEAT: ${{ inputs.repeat }}
+        RELEASELAB_SERVER_URL: ${{ inputs.server-url }}
+        RELEASELAB_SERVER_TOKEN: ${{ inputs.server-token }}
+      run: |
+        args=(-c "$CONFIG" --out "$RUNNER_TEMP/releaselab-report")
+        if [ -n "$REF_A" ]; then args+=(--a "$REF_A"); fi
+        if [ -n "$REF_B" ]; then args+=(--b "$REF_B"); fi
+        if [ -n "$IMAGE_A" ]; then args+=(--image-a "$IMAGE_A"); fi
+        if [ -n "$IMAGE_B" ]; then args+=(--image-b "$IMAGE_B"); fi
+        if [ -n "$PROFILE" ]; then args+=(--profile "$PROFILE"); fi
+        if [ -n "$SCENARIO" ]; then args+=(--scenario "$SCENARIO"); fi
+        if [ -n "$REPEAT" ]; then args+=(--repeat "$REPEAT"); fi
+        "$RUNNER_TEMP/releaselab-bin/releaselab" run "${args[@]}"
+
+    - name: Publicar o relatório
+      id: artifact
+      if: always() && steps.run.outputs.report != ''
+      uses: actions/upload-artifact@v6
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: ${{ steps.run.outputs.report }}
+        if-no-files-found: ignore
+
+    - name: Comentar no pull request
+      if: always() && steps.run.outputs.report != '' && inputs.comment == 'true' && github.event_name == 'pull_request'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        PR: ${{ github.event.pull_request.number }}
+        NAME: ${{ inputs.artifact-name }}
+        REPORT: ${{ steps.run.outputs.report }}
+        ARTIFACT_URL: ${{ steps.artifact.outputs.artifact-url }}
+      run: '"$GITHUB_ACTION_PATH/scripts/comment.sh"'

@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "releaselab": {
+      "command": "releaselab",
+      "args": ["mcp", "-c", "${CLAUDE_PROJECT_DIR}/releaselab.yml"]
+    }
+  }
+}

@@ -1,0 +1,52 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "releaselab"
+description = "Testa se quem está usando a aplicação sobrevive ao próximo deploy."
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = []
+dynamic = ["version"]
+keywords = ["playwright", "pytest", "deploy", "version-skew", "testing"]
+classifiers = [
+  "Framework :: Pytest",
+  "Operating System :: MacOS",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Topic :: Software Development :: Testing",
+  "Typing :: Typed",
+]
+
+[project.optional-dependencies]
+pytest = ["pytest-playwright>=0.5"]
+
+[project.urls]
+Homepage = "https://github.com/BrunoBianchi/skew"
+
+[project.scripts]
+releaselab = "releaselab.__main__:main"
+
+# O nome precisa ser igual ao do módulo: releaselab run carrega o plugin com -p, e o pytest usa o nome para não
+# registrar o mesmo plugin duas vezes.
+[project.entry-points.pytest11]
+"releaselab.pytest_plugin" = "releaselab.pytest_plugin"
+
+[tool.hatch.version]
+path = "releaselab/_version.py"
+
+# Os programas compilados só existem no pacote de uma release; no git, a pasta é ignorada.
+[tool.hatch.build]
+artifacts = ["releaselab/native/*"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["releaselab"]
+
+[tool.hatch.build.targets.sdist]
+only-include = ["releaselab", "tests", "README.md"]
+
+[tool.mypy]
+strict = true
+warn_return_any = false # as respostas do servidor são JSON; os tipos delas são os gerados a partir do Go
+files = ["releaselab"]

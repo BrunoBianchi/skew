@@ -1,0 +1,55 @@
+# Testa se quem está usando a aplicação sobrevive ao próximo deploy.
+# Roda em cada pull request, na merge queue e em cada nova tag ou release.
+name: ReleaseLab
+
+on:
+  pull_request:
+  merge_group:
+  push:
+    tags: ['v*']
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      a:
+        description: 'Versão em uso: tag, branch, SHA, deployed, latest-release ou auto'
+        default: auto
+      b:
+        description: Versão candidata; vazio usa o código da branch escolhida
+        default: ''
+
+permissions:
+  contents: read
+  deployments: read
+  pull-requests: write
+
+jobs:
+  transicao:
+    # Publicar uma release gera dois eventos, o da tag e o da release: basta testar uma vez.
+    concurrency:
+      group: releaselab-${{ github.ref }}
+      cancel-in-progress: true
+    uses: BrunoBianchi/skew/.github/workflows/transition.yml@[[.ToolRef]]
+    with:
+      profile: release
+      a: ${{ inputs.a }}
+      b: ${{ inputs.b }}
+[[- if .Dir]]
+      config: [[yaml (print .Dir "/releaselab.yml")]]
+      tests-directory: [[yaml .Dir]]
+[[- end]]
+[[- if .Node]]
+      node-version: '[[.Node]]'
+[[- end]]
+[[- if .PythonVer]]
+      python-version: '[[.PythonVer]]'
+[[- end]]
+[[- if .Diagnose]]
+      diagnose: true # um agente de IA explica a falha; não muda o resultado
+[[- end]]
+      server-url: ${{ vars.RELEASELAB_SERVER_URL }} # vazio: nada é enviado
+    secrets:
+      server-token: ${{ secrets.RELEASELAB_SERVER_TOKEN }}
+[[- if .Diagnose]]
+      anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+[[- end]]

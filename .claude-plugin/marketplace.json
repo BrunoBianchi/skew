@@ -1,0 +1,17 @@
+{
+  "name": "releaselab",
+  "owner": {
+    "name": "BrunoBianchi",
+    "url": "https://github.com/BrunoBianchi"
+  },
+  "metadata": {
+    "description": "Plugin do ReleaseLab para o Claude Code."
+  },
+  "plugins": [
+    {
+      "name": "releaselab",
+      "source": "./agent",
+      "description": "Testa se quem está com a aplicação aberta sobrevive ao próximo deploy, explica por que quebrou e ajuda a corrigir."
+    }
+  ]
+}
