@@ -161,6 +161,15 @@ func TestInstallSendsWhatThePersonPrepared(t *testing.T) {
 	}
 }
 
+func TestInstallNeedsTheApplicationOnGitHub(t *testing.T) {
+	_, clone, _ := github(t)
+	write(t, filepath.Join(clone, "apps", "nova", "package.json"), "{}")
+	_, err := Prepare(ctx, Options{Dir: filepath.Join(clone, "apps", "nova"), Branch: "x"})
+	if err == nil || !strings.Contains(err.Error(), "apps/nova ainda não está na branch main do GitHub") {
+		t.Errorf("a pasta existe só na máquina, e o erro precisa dizer isso: %v", err)
+	}
+}
+
 // gitOnly monta um PATH sem o gh, para não usar a credencial de quem roda os testes.
 func gitOnly(t *testing.T) string {
 	t.Helper()

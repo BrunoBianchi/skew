@@ -76,6 +76,9 @@ func Prepare(ctx context.Context, o Options) (_ *Plan, err error) {
 	if p.checkout, err = source.Checkout(ctx, "refs/heads/"+p.Base, filepath.Join(p.tmp, "repo")); err != nil {
 		return nil, err
 	}
+	if _, err := os.Stat(filepath.Join(p.checkout.Root, filepath.FromSlash(dir))); err != nil {
+		return nil, fmt.Errorf("a pasta %s ainda não está na branch %s do GitHub; envie a aplicação antes de instalar", dir, p.Base)
+	}
 	if p.Project, err = scaffold.Detect(p.checkout.Root, dir, path.Base(p.Repo), o.Tests); err != nil {
 		return nil, err
 	}
